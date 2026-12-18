@@ -9,6 +9,9 @@ final class Recorder: NSObject {
     let audioOutput = AVCaptureAudioDataOutput()
     var onStart: (() -> Void)?
     var onFinish: ((URL, Error?) -> Void)?
+    /// Called when the picture's size is first known or changes (an iPad being turned, for one).
+    var onSize: ((CGSize) -> Void)?
+    private var size = CGSize.zero
 
     private var zoom: CGFloat = 1
     private var url: URL?
@@ -140,6 +143,8 @@ extension Recorder: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudio
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === videoOutput {
             guard let frame = CMSampleBufferGetImageBuffer(sample) else { return }
+            let now = CGSize(width: CVPixelBufferGetWidth(frame), height: CVPixelBufferGetHeight(frame))
+            if now != size, now.width > 0, now.height > 0 { size = now; onSize?(now) }
             if let done = wantsStill { wantsStill = nil; done(still(from: frame)) }
             write(frame: frame, at: CMSampleBufferGetPresentationTimeStamp(sample))
         } else if let audio, writer?.status == .writing, audio.isReadyForMoreMediaData {

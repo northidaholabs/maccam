@@ -14,6 +14,8 @@ open build/MacCam.app
 
 Photos and videos go to `Pictures/MacCam`.
 
+The Camera menu lists every camera and has Take Photo.
+
 Keys: Space takes a photo, R records, `=` and `-` zoom in and out, `0` resets zoom.
 
 ## iPad picture over Wi-Fi (nothing to install)
@@ -63,8 +65,8 @@ The link is encrypted with a key made from the pairing code.
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
 | DepthPad on a real iPad | Not tested |
-| iPad by cable: picture | Works on an iPad Pro |
-| iPad by cable: photo and video | Built, not tested |
+| iPad by cable: picture and photo | Works on an iPad Pro |
+| iPad by cable: video | Built, not tested |
 
 DepthPad in the simulator sends a box at 1 m and a wall at 3 m, so you can try the depth view without an iPad.
 Set its code with `SIMCTL_CHILD_DEPTHPAD_CODE`.

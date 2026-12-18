@@ -83,6 +83,7 @@ struct ContentView: View {
         .frame(minWidth: 560, minHeight: 360)
         .preferredColorScheme(.dark)
         .onAppear { camera.start() }
+        .onReceive(NotificationCenter.default.publisher(for: .takePhoto)) { _ in snap() }
         .sheet(isPresented: $link.choosing) { PadSheet(link: link) { web.stop(); camera.setPaused(true) } }
     }
 
@@ -94,7 +95,7 @@ struct ContentView: View {
             if camera.activeID == nil {
                 Text(camera.devices.isEmpty ? "No camera found" : "Starting camera…").foregroundStyle(.secondary)
             } else {
-                Preview(session: camera.session, mirror: mirror, deviceID: camera.activeID,
+                Preview(session: camera.session, mirror: mirror && !camera.showsScreen, deviceID: camera.activeID,
                         zoom: camera.zoom, aspect: camera.aspect)
                     .gesture(MagnifyGesture()
                         .onChanged { pinch in
@@ -274,7 +275,8 @@ struct Preview: NSViewRepresentable {
         func place() {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            frameLayer.frame = AVMakeRect(aspectRatio: aspect, insideRect: bounds)
+            let shape = aspect.width > 0 && aspect.height > 0 ? aspect : CGSize(width: 16, height: 9)
+            frameLayer.frame = AVMakeRect(aspectRatio: shape, insideRect: bounds)
             let size = frameLayer.bounds.size
             preview.bounds = CGRect(origin: .zero, size: size)
             preview.position = CGPoint(x: size.width / 2, y: size.height / 2)
@@ -310,6 +312,8 @@ struct CameraMenu: View {
     @ObservedObject var web: WebCam
 
     var body: some View {
+        Button("Take Photo") { NotificationCenter.default.post(name: .takePhoto, object: nil) }
+        Divider()
         if camera.devices.isEmpty { Text("No camera found") }
         ForEach(camera.devices, id: \.uniqueID) { device in
             Button(device.localizedName) {
@@ -320,3 +324,5 @@ struct CameraMenu: View {
         }
     }
 }
+
+extension Notification.Name { static let takePhoto = Notification.Name("maccam.takePhoto") }

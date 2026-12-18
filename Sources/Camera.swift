@@ -10,6 +10,8 @@ final class Camera: NSObject, ObservableObject {
     @Published var access: Access = .unknown
     @Published var devices: [AVCaptureDevice] = []
     @Published var activeID: String?
+    /// True for a cabled iPad or iPhone, which shows its screen: never mirrored, or its text reads backwards.
+    @Published private(set) var showsScreen = false
     @Published var isRecording = false
     @Published var isBusy = false
     @Published var recordingStart: Date?
@@ -43,6 +45,7 @@ final class Camera: NSObject, ObservableObject {
             DispatchQueue.main.async { self?.isBusy = false; self?.isRecording = true; self?.recordingStart = Date() }
         }
         recorder.onFinish = { [weak self] url, error in self?.recordingEnded(url, error) }
+        recorder.onSize = { [weak self] size in DispatchQueue.main.async { self?.aspect = size } }
         AVCaptureDevice.requestAccess(for: .video) { ok in
             DispatchQueue.main.async {
                 self.access = ok ? .granted : .denied
@@ -120,8 +123,10 @@ final class Camera: NSObject, ObservableObject {
                 if !self.session.isRunning, !self.paused { self.session.startRunning() }
                 let size = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
                 DispatchQueue.main.async {
-                    self.aspect = CGSize(width: Int(size.width), height: Int(size.height))
+                    // A cabled iPad reports no size up front; the first frame gives it (see `onSize`).
+                    if size.width > 0, size.height > 0 { self.aspect = CGSize(width: Int(size.width), height: Int(size.height)) }
                     self.activeID = id
+                    self.showsScreen = device.hasMediaType(.muxed)
                     self.setZoom(1)
                 }
             } catch {
