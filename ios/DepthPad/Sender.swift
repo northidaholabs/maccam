@@ -27,8 +27,8 @@ final class Sender: ObservableObject {
 
     func start() {
         let code = code, name = UIDevice.current.name
-        queue.async {
-            guard self.listener == nil else { return }
+        queue.async { [self] in
+            guard listener == nil else { return }
             do {
                 let listener = try NWListener(using: Pairing.parameters(code: code))
                 listener.service = .init(name: name, type: Wire.service)

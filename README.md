@@ -59,7 +59,7 @@ The link is encrypted with a key made from the pairing code.
 | Mac camera: video with sound | Works |
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
-| DepthPad on a real iPad | Not tested |
+| DepthPad on a real iPad | Works on an iPad Pro over Wi-Fi: live depth, click to measure, saved capture. Accuracy not yet checked against a tape |
 
 DepthPad in the simulator sends a box at 1 m and a wall at 3 m, so you can try the depth view without an iPad.
 Set its code with `SIMCTL_CHILD_DEPTHPAD_CODE`.
