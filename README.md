@@ -74,3 +74,9 @@ Set its code with `SIMCTL_CHILD_DEPTHPAD_CODE`.
 ## License
 
 Apache-2.0. See `LICENSE`.
+
+## Keeping the camera permission across rebuilds
+
+Without a signing certificate the app is signed ad hoc, and macOS asks for camera permission again after every
+build. `build.sh` signs with a certificate named "MacCam Local Signing" if your keychain has one (a self-signed
+code signing certificate is enough), or with the name in `MACCAM_SIGN`.
