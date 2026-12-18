@@ -21,7 +21,10 @@ final class WebCam: ObservableObject {
 
     private(set) var jpeg: Data?  // main thread; the newest picture as shown
     private var listener: NWListener?
-    private var key = ""
+    private var session = 0  // main thread; goes up on every start and stop, so late callbacks from an old one are ignored
+    private var key = ""  // `queue` only; empty while off, so nothing is answered
+    private var open: [ObjectIdentifier: NWConnection] = [:]  // `queue` only
+    private static let maxConnections = 8
     private var lastFrame = Date.distantPast
     private var watchdog: Timer?
     private let queue = DispatchQueue(label: "maccam.web")
@@ -32,8 +35,9 @@ final class WebCam: ObservableObject {
         stop()
         state = .waiting
         guard let address = Self.address() else { state = .failed("This Mac isn't on Wi-Fi."); return }
-        key = Self.randomKey()
+        let id = session, key = Self.randomKey()
         queue.async {
+            self.key = key
             do {
                 let identity = try Self.identity(for: address)
                 let tls = NWProtocolTLS.Options()
@@ -44,19 +48,31 @@ final class WebCam: ObservableObject {
                 parameters.allowLocalEndpointReuse = true
                 let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: Self.port)!)
                 listener.newConnectionHandler = { [weak self] connection in
-                    connection.start(queue: self?.queue ?? .main)
-                    self?.read(connection, Data())
+                    guard let self, self.open.count < Self.maxConnections else { connection.cancel(); return }
+                    let name = ObjectIdentifier(connection)
+                    self.open[name] = connection
+                    connection.stateUpdateHandler = { [weak self] change in
+                        switch change {
+                        case .failed, .cancelled: self?.open[name] = nil
+                        default: break
+                        }
+                    }
+                    connection.start(queue: self.queue)
+                    self.read(connection, Data())
                 }
                 listener.stateUpdateHandler = { [weak self] update in
                     if case .failed(let error) = update {
-                        DispatchQueue.main.async { self?.fail("Couldn't open the link: \(error.localizedDescription)") }
+                        DispatchQueue.main.async {
+                            guard let self, self.session == id else { return }
+                            self.fail("Couldn't open the link: \(error.localizedDescription)")
+                        }
                     }
                 }
                 listener.start(queue: self.queue)
                 DispatchQueue.main.async {
-                    guard self.state == .waiting else { listener.cancel(); return }
+                    guard self.session == id else { listener.cancel(); return }
                     self.listener = listener
-                    let link = "https://\(address):\(Self.port)/\(self.key)"
+                    let link = "https://\(address):\(Self.port)/\(key)"
                     self.link = link
                     self.code = Self.qr(link)
                     self.watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -66,13 +82,19 @@ final class WebCam: ObservableObject {
                 }
             } catch {
                 let text = (error as? Problem)?.text ?? error.localizedDescription
-                DispatchQueue.main.async { self.fail(text) }
+                DispatchQueue.main.async { if self.session == id { self.fail(text) } }
             }
         }
     }
 
     func stop() {
+        session += 1
         listener?.cancel(); listener = nil
+        queue.async {  // the old link stops working and the iPad is told to stop sending
+            self.key = ""
+            self.open.values.forEach { $0.cancel() }
+            self.open.removeAll()
+        }
         watchdog?.invalidate(); watchdog = nil
         state = .off; picture = nil; jpeg = nil; link = nil; code = nil; zoom = 1
     }
@@ -118,7 +140,8 @@ final class WebCam: ObservableObject {
     private func answer(_ connection: NWConnection, method: String, path: String, body: Data, applied: CGFloat, then: @escaping () -> Void) {
         var status = "404 Not Found", type = "text/plain", payload = Data("Not found".utf8)
         let route = path.split(separator: "?").first.map(String.init) ?? ""
-        if method == "GET", route == "/\(key)" {
+        if key.isEmpty {
+        } else if method == "GET", route == "/\(key)" {
             status = "200 OK"; type = "text/html; charset=utf-8"; payload = Data(Self.page.utf8)
         } else if method == "POST", route == "/\(key)/frame" {
             status = "200 OK"; payload = Data(String(format: "%.2f", Double(wanted)).utf8)  // tells the iPad the zoom to use
@@ -186,11 +209,18 @@ final class WebCam: ObservableObject {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MacCam/web", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)  // private key lives here
         let p12 = folder.appendingPathComponent("\(address).p12")
         let secret = "maccam"  // the file never leaves this Mac; the folder is private to the user
+        // The certificate lasts a year; make a fresh one well before that.
+        if let made = (try? FileManager.default.attributesOfItem(atPath: p12.path))?[.modificationDate] as? Date,
+           Date().timeIntervalSince(made) > 300 * 86_400 {
+            try? FileManager.default.removeItem(at: p12)
+        }
         if !FileManager.default.fileExists(atPath: p12.path) {
             let config = folder.appendingPathComponent("cert.cnf"), keyFile = folder.appendingPathComponent("key.pem")
             let cert = folder.appendingPathComponent("cert.pem")
+            defer { for file in [keyFile, config, cert] { try? FileManager.default.removeItem(at: file) } }
             try """
             [req]
             distinguished_name=dn
@@ -208,7 +238,6 @@ final class WebCam: ObservableObject {
                      "-keyout", keyFile.path, "-out", cert.path, "-config", config.path])
             try run(["pkcs12", "-export", "-inkey", keyFile.path, "-in", cert.path, "-out", p12.path,
                      "-passout", "pass:\(secret)", "-name", "MacCam"])
-            try? FileManager.default.removeItem(at: keyFile)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: p12.path)
         }
         var options: [String: Any] = [kSecImportExportPassphrase as String: secret]
@@ -309,11 +338,14 @@ final class WebCam: ObservableObject {
         const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.82));
         try{
           const r=await fetch(location.pathname+'/frame',{method:'POST',body:blob,headers:{'X-Zoom':applied.toFixed(3)}});
-          if(r.status===404){say.textContent='This link is old. Open the new one from your Mac.';break}
+          if(r.status===404){say.textContent='This link is old. Open the new one from your Mac.';
+            if(stream)stream.getTracks().forEach(t=>t.stop());flip.hidden=true;break}
           const want=parseFloat(await r.text());if(want>=1&&!test)await setZoom(want);
           sent++;if(misses){misses=0;say.textContent=test?'Sending a test pattern':'Showing on your Mac'}
         }catch(e){
           if(++misses>3)say.textContent='Lost the Mac. Still trying…';
+          if(misses>40){say.textContent='Lost the Mac. Open the link again when it is back.';
+            if(stream)stream.getTracks().forEach(t=>t.stop());flip.hidden=true;break}
           await new Promise(r=>setTimeout(r,500));
         }
         await new Promise(r=>setTimeout(r,test?60:15));

@@ -33,6 +33,28 @@ final class Recorder: NSObject {
 
     func setZoom(_ value: CGFloat) { queue.async { self.zoom = value } }
 
+    private var wantsStill: ((Data?) -> Void)?
+    private let stillContext = CIContext()
+
+    /// Hands back the next video frame as a JPEG, cropped to the zoom. For sources that can't take a photo
+    /// the usual way, such as a cabled iPad.
+    func grabStill(_ done: @escaping (Data?) -> Void) {
+        queue.async {
+            self.wantsStill?(nil)
+            self.wantsStill = done
+            self.queue.asyncAfter(deadline: .now() + 2) {
+                if let waiting = self.wantsStill { self.wantsStill = nil; waiting(nil) }
+            }
+        }
+    }
+
+    private func still(from frame: CVPixelBuffer) -> Data? {
+        let source = CIImage(cvPixelBuffer: frame)
+        let image = source.cropped(to: Self.cropRect(source.extent, zoom: zoom))
+        return stillContext.jpegRepresentation(of: image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                               options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92])
+    }
+
     /// The file is created when the first frame arrives, because that gives the video size.
     func start(url: URL, audioSettings: [String: Any]?) {
         queue.async {
@@ -118,8 +140,9 @@ extension Recorder: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudio
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === videoOutput {
             guard let frame = CMSampleBufferGetImageBuffer(sample) else { return }
+            if let done = wantsStill { wantsStill = nil; done(still(from: frame)) }
             write(frame: frame, at: CMSampleBufferGetPresentationTimeStamp(sample))
-        } else if let audio, audio.isReadyForMoreMediaData {
+        } else if let audio, writer?.status == .writing, audio.isReadyForMoreMediaData {
             audio.append(sample)
         }
     }

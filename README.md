@@ -14,7 +14,7 @@ open build/MacCam.app
 
 Photos and videos go to `Pictures/MacCam`.
 
-Keys: Space takes a photo, R records, `+` `-` `0` zoom.
+Keys: Space takes a photo, R records, `=` and `-` zoom in and out, `0` resets zoom.
 
 ## iPad picture over Wi-Fi (nothing to install)
 
@@ -29,6 +29,14 @@ Both devices must be on the same network, and Safari has to stay in front on the
 How it works: MacCam serves a page on port 8443 and Safari sends pictures back. The link carries a random key
 that changes each time. The connection is encrypted with a certificate MacCam makes on your Mac, which is why
 Safari warns the first time.
+
+Use this on a network you trust. Because you accept the warning by hand, someone interfering on a shared
+network (a hotel, a cafe) could put their own page in front of you and you would see the same warning.
+
+## iPad by cable
+
+Plug the iPad into the Mac, unlock it, and pick it from the Camera menu. MacCam shows the iPad's screen,
+so open the Camera app on the iPad to use it as a camera. It can take a few seconds to appear in the menu.
 
 ## Depth from an iPad Pro (DepthPad)
 
@@ -55,7 +63,8 @@ The link is encrypted with a key made from the pairing code.
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
 | DepthPad on a real iPad | Not tested |
-| iPad by cable (screen as a video source) | Built, not tested |
+| iPad by cable: picture | Works on an iPad Pro |
+| iPad by cable: photo and video | Built, not tested |
 
 DepthPad in the simulator sends a box at 1 m and a wall at 3 m, so you can try the depth view without an iPad.
 Set its code with `SIMCTL_CHILD_DEPTHPAD_CODE`.

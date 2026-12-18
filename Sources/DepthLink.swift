@@ -139,6 +139,7 @@ final class DepthLink: ObservableObject {
     private let queue = DispatchQueue(label: "maccam.depth")
     private var browser: NWBrowser?
     private var connection: NWConnection?  // main thread
+    private var attempt = 0  // main thread
 
     static func name(_ pad: NWBrowser.Result) -> String {
         if case .service(let name, _, _, _) = pad.endpoint { return name }
@@ -168,12 +169,25 @@ final class DepthLink: ObservableObject {
     func connect(_ endpoint: NWEndpoint, code: String) {
         disconnect()
         state = .connecting
-        let connection = NWConnection(to: endpoint, using: Pairing.parameters(code: code))
+        let attempt = self.attempt
+        queue.async {  // making the key takes a moment, so it stays off the main thread
+            let parameters = try? Pairing.parameters(code: code)
+            DispatchQueue.main.async {
+                guard self.attempt == attempt else { return }
+                guard let parameters else { self.state = .failed("That code isn't the right length."); return }
+                self.open(endpoint, parameters)
+            }
+        }
+    }
+
+    private func open(_ endpoint: NWEndpoint, _ parameters: NWParameters) {
+        let connection = NWConnection(to: endpoint, using: parameters)
         self.connection = connection
+        var reading = false  // `queue` only; a connection can become ready more than once
         connection.stateUpdateHandler = { [weak self, weak connection] change in
             guard let self, let connection else { return }
             switch change {
-            case .ready: self.receive(connection)
+            case .ready: if !reading { reading = true; self.receive(connection) }
             case .waiting(.tls), .failed(.tls): self.fail(connection, "The iPad didn't accept that code.")
             case .failed: self.fail(connection, "Lost the connection to the iPad.")
             default: break
@@ -187,6 +201,7 @@ final class DepthLink: ObservableObject {
     }
 
     func disconnect() {
+        attempt += 1
         connection?.cancel()
         connection = nil
         shot = nil

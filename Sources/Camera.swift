@@ -176,6 +176,16 @@ final class Camera: NSObject, ObservableObject {
         guard activeID != nil else { return }
         let zoom = zoom
         queue.async {
+            // A cabled iPad or iPhone can't take a photo the usual way, so save the next video frame instead.
+            if self.videoInput?.device.hasMediaType(.muxed) == true {
+                guard self.recorder.videoOutput.connection(with: .video)?.isActive == true else {
+                    return self.say("The camera isn't ready yet.")
+                }
+                return self.recorder.grabStill { jpeg in
+                    guard let jpeg else { return self.say("Couldn't take the photo. Is the iPad unlocked?") }
+                    self.savePhoto(jpeg)
+                }
+            }
             guard self.photoOutput.connection(with: .video)?.isActive == true else {
                 return self.say("The camera isn't ready yet.")
             }
@@ -200,7 +210,9 @@ final class Camera: NSObject, ObservableObject {
     private func beginRecording(withSound: Bool) {
         if withSound, let mic = AVCaptureDevice.default(for: .audio),
            let input = try? AVCaptureDeviceInput(device: mic), session.canAddInput(input) {
+            session.beginConfiguration()
             session.addInput(input)
+            session.commitConfiguration()
             audioInput = input
         }
         if audioInput == nil { say("Recording without sound: no microphone access.") }
@@ -208,8 +220,11 @@ final class Camera: NSObject, ObservableObject {
             guard recorder.videoOutput.connection(with: .video)?.isActive == true else {
                 throw CocoaError(.featureUnsupported)
             }
-            let sound = audioInput == nil ? nil
+            // The recommended settings can come back empty right after the microphone is attached.
+            let sound: [String: Any]? = audioInput == nil ? nil
                 : recorder.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mov)
+                    ?? [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000,
+                        AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 128_000]
             recorder.start(url: try Self.newFile("Video", "mov"), audioSettings: sound)
         } catch {
             dropMic()

@@ -22,6 +22,7 @@ struct MacCamApp: App {
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             }
+            CommandMenu("Camera") { CameraMenu(camera: delegate.camera, link: delegate.link, web: delegate.web) }
         }
     }
 }
@@ -50,6 +51,7 @@ struct ContentView: View {
     @State private var flash = false
     @State private var pinchStart: CGFloat?
     @State private var showDepth = true
+    @State private var thumb: NSImage?
 
     private var usingPad: Bool { link.state != .off }
     private var usingWeb: Bool { !usingPad && web.state != .off }
@@ -134,14 +136,19 @@ struct ContentView: View {
     private var controls: some View {
         HStack(spacing: 18) {
             Button(action: openLast) {
-                if let url = camera.lastFile, let image = NSImage(contentsOf: url) {
-                    Image(nsImage: image).resizable().scaledToFill()
+                if let thumb {
+                    Image(nsImage: thumb).resizable().scaledToFill()
                         .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
                 } else {
                     Image(systemName: camera.lastFile == nil ? "folder" : "film").font(.title2).frame(width: 44, height: 44)
                 }
             }
             .help("Show saved photos and videos").accessibilityLabel("Show saved photos and videos")
+            .task(id: camera.lastFile) {  // made once per saved file, not on every frame
+                let url = camera.lastFile
+                let small = await Task.detached { url.flatMap(smallPicture) }.value
+                thumb = small.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+            }
 
             Button(action: snap) {
                 Circle().fill(.white).frame(width: 52, height: 52)
@@ -285,5 +292,31 @@ struct Preview: NSViewRepresentable {
         guard let connection = view.preview.connection, connection.isVideoMirroringSupported else { return }
         connection.automaticallyAdjustsVideoMirroring = false
         connection.isVideoMirrored = mirror
+    }
+}
+
+/// A small version of a saved photo for the corner button. Nothing for a video.
+private func smallPicture(_ url: URL) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 176] as CFDictionary)
+}
+
+/// The cameras, in the menu bar as well as behind the options button.
+struct CameraMenu: View {
+    @ObservedObject var camera: Camera
+    @ObservedObject var link: DepthLink
+    @ObservedObject var web: WebCam
+
+    var body: some View {
+        if camera.devices.isEmpty { Text("No camera found") }
+        ForEach(camera.devices, id: \.uniqueID) { device in
+            Button(device.localizedName) {
+                link.disconnect(); web.stop(); camera.setPaused(false)
+                camera.select(device.uniqueID)
+            }
+            .disabled(camera.isRecording || camera.isBusy)
+        }
     }
 }

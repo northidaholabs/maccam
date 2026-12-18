@@ -1,4 +1,5 @@
 import CommonCrypto
+import Compression
 import Foundation
 import Network
 import Security
@@ -52,11 +53,22 @@ enum Wire {
         let body = Data(body)
         let header = try JSONDecoder().decode(DepthFrame.Header.self, from: body.prefix(lengths[0]))
         let jpeg = body.subdata(in: lengths[0]..<lengths[0] + lengths[1])
-        let raw = try (body.suffix(lengths[2]) as NSData).decompressed(using: .lzfse) as Data
         guard (1...2048).contains(header.depthWidth), (1...2048).contains(header.depthHeight),
-              header.fx > 0, header.fy > 0 else { throw Bad() }
+              [header.fx, header.fy, header.cx, header.cy].allSatisfy({ $0.isFinite && abs($0) < 1e6 }),
+              header.fx > 0.01, header.fy > 0.01 else { throw Bad() }
         let count = header.depthWidth * header.depthHeight
-        guard raw.count == count * 3 else { throw Bad() }
+        // Unpack into a buffer of exactly the size the header promises (plus one byte to catch excess),
+        // so a small hostile message can't expand into a huge one.
+        let packed = body.suffix(lengths[2])
+        var raw = Data(count: count * 3 + 1)
+        let size = raw.withUnsafeMutableBytes { out in
+            packed.withUnsafeBytes { input in
+                compression_decode_buffer(out.bindMemory(to: UInt8.self).baseAddress!, count * 3 + 1,
+                                          input.bindMemory(to: UInt8.self).baseAddress!, packed.count, nil, COMPRESSION_LZFSE)
+            }
+        }
+        guard size == count * 3 else { throw Bad() }
+        raw.removeLast()
         return DepthFrame(header: header, jpeg: jpeg, depth: raw.subdata(in: 0..<count * 2),
                           confidence: raw.subdata(in: count * 2..<count * 3))
     }
@@ -72,11 +84,16 @@ enum Pairing {
     static func clean(_ text: String) -> String { String(text.uppercased().filter { alphabet.contains($0) }) }
     static func pretty(_ code: String) -> String { "\(code.prefix(5))-\(code.dropFirst(5))" }
 
-    static func parameters(code: String) -> NWParameters {
+    struct NoKey: Error {}
+
+    /// Slow on purpose (it makes guessing the code expensive): call it off the main thread.
+    static func parameters(code: String) throws -> NWParameters {
         let salt = Array("maccam-depth-v1".utf8)
         var key = [UInt8](repeating: 0, count: 32)
-        CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), code, code.utf8.count, salt, salt.count,
-                             CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 300_000, &key, key.count)
+        guard code.count == length,
+              CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), code, code.utf8.count, salt, salt.count,
+                                   CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), 300_000, &key, key.count) == kCCSuccess
+        else { throw NoKey() }
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         sec_protocol_options_add_pre_shared_key(options, data(key), data(Array("maccam".utf8)))

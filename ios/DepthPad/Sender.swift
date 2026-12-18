@@ -18,7 +18,7 @@ final class Sender: ObservableObject {
     init() {
         var saved = UserDefaults.standard.string(forKey: "code") ?? ""
         #if targetEnvironment(simulator)
-        saved = ProcessInfo.processInfo.environment["DEPTHPAD_CODE"] ?? saved
+        saved = ProcessInfo.processInfo.environment["DEPTHPAD_CODE"].map(Pairing.clean) ?? saved
         #endif
         if saved.count != Pairing.length { saved = Pairing.newCode() }
         UserDefaults.standard.set(saved, forKey: "code")
