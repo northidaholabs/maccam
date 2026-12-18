@@ -16,6 +16,11 @@ final class Recorder: NSObject {
     private var zoom: CGFloat = 1
     private var url: URL?
     private var audioSettings: [String: Any]?
+    // Attaching the microphone makes the camera switch clocks, and frame times jump. So with sound, the file
+    // doesn't begin until the first sound has arrived (or a short wait has passed) and the times have settled.
+    private var heardSound = false
+    private var armed = Date.distantPast
+    private var began = CMTime.invalid
     private var writer: AVAssetWriter?
     private var video: AVAssetWriterInput?
     private var audio: AVAssetWriterInput?
@@ -63,6 +68,8 @@ final class Recorder: NSObject {
         queue.async {
             self.url = url
             self.audioSettings = audioSettings
+            self.heardSound = false
+            self.armed = Date()
             self.queue.asyncAfter(deadline: .now() + 5) {
                 if self.url == url, self.writer == nil { self.end(CocoaError(.featureUnsupported)) }
             }
@@ -108,6 +115,7 @@ final class Recorder: NSObject {
         }
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: time)
+        began = time
         self.writer = writer
         self.video = video
         onStart?()
@@ -116,6 +124,7 @@ final class Recorder: NSObject {
     func write(frame: CVPixelBuffer, at time: CMTime) {
         guard let url else { return }
         if writer == nil {
+            if audioSettings != nil, !heardSound, Date().timeIntervalSince(armed) < 1.5 { return }
             do { try open(url, firstFrame: frame, at: time) } catch { return end(error) }
         }
         if let writer, writer.status == .failed { return end(writer.error ?? CocoaError(.fileWriteUnknown)) }
@@ -147,7 +156,10 @@ extension Recorder: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudio
             if now != size, now.width > 0, now.height > 0 { size = now; onSize?(now) }
             if let done = wantsStill { wantsStill = nil; done(still(from: frame)) }
             write(frame: frame, at: CMSampleBufferGetPresentationTimeStamp(sample))
-        } else if let audio, writer?.status == .writing, audio.isReadyForMoreMediaData {
+        } else if url != nil {
+            heardSound = true
+            guard let audio, writer?.status == .writing, audio.isReadyForMoreMediaData,
+                  CMSampleBufferGetPresentationTimeStamp(sample) >= began else { return }
             audio.append(sample)
         }
     }
