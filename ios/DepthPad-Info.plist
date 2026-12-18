@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>NSBonjourServices</key><array><string>_maccam._tcp</string></array>
+<key>NSLocalNetworkUsageDescription</key><string>DepthPad sends the camera picture and depth to MacCam on your Mac.</string>
+<key>NSCameraUsageDescription</key><string>DepthPad uses the camera and LiDAR to send picture and depth to your Mac.</string>
+<key>UIRequiresFullScreen</key><true/>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationLandscapeRight</string></array>
+<key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationLandscapeRight</string></array>
+</dict></plist>

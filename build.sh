@@ -1,0 +1,12 @@
+#!/bin/zsh
+# Builds build/MacCam.app
+set -euo pipefail
+cd "${0:A:h}"
+app=build/MacCam.app
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS"
+cp Info.plist "$app/Contents/"
+xcrun swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 \
+  Sources/*.swift Shared/*.swift -o "$app/Contents/MacOS/MacCam"
+codesign --force --sign - "$app"
+echo "Built $PWD/$app"

@@ -1,0 +1,289 @@
+import AVFoundation
+import SwiftUI
+
+@main
+struct MacCamApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        Window("MacCam", id: "main") {
+            ContentView(camera: delegate.camera, link: delegate.link, web: delegate.web)
+        }
+        .defaultSize(width: 960, height: 600)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Connect iPad with Depth…") {
+                    if !delegate.camera.isRecording, !delegate.camera.isBusy { delegate.link.choosing = true }
+                }
+                .keyboardShortcut("i")
+                Button("Connect iPad over Wi-Fi…") {
+                    guard !delegate.camera.isRecording, !delegate.camera.isBusy else { return }
+                    delegate.link.disconnect(); delegate.camera.setPaused(true); delegate.web.start()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+            }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let camera = Camera()
+    let link = DepthLink()
+    let web = WebCam()
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+
+    /// Finish writing a recording before quitting so the file isn't lost.
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard camera.isRecording else { return .terminateNow }
+        camera.onRecordingFinished = { app.reply(toApplicationShouldTerminate: true) }
+        camera.toggleRecording()
+        return .terminateLater
+    }
+}
+
+struct ContentView: View {
+    @ObservedObject var camera: Camera
+    @ObservedObject var link: DepthLink
+    @ObservedObject var web: WebCam
+    @AppStorage("mirror") private var mirror = true
+    @State private var flash = false
+    @State private var pinchStart: CGFloat?
+    @State private var showDepth = true
+
+    private var usingPad: Bool { link.state != .off }
+    private var usingWeb: Bool { !usingPad && web.state != .off }
+    private var usingMac: Bool { !usingPad && !usingWeb }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if usingPad {
+                DepthView(link: link, showDepth: $showDepth) { link.choosing = true }
+            } else if usingWeb {
+                WebView(web: web)
+            } else {
+                macCamera
+            }
+            Color.white.opacity(flash ? 0.8 : 0).allowsHitTesting(false)
+            VStack {
+                if let start = camera.recordingStart { RecordingClock(start: start) }
+                Spacer()
+                if let message = camera.message {
+                    Text(message).padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.65), in: Capsule())
+                }
+                if usingWeb { if web.picture != nil { zoomBar }; controls } else if usingPad { controls } else if camera.activeID != nil { zoomBar; controls }
+                else if camera.access == .denied { Button("Use an iPad instead…") { link.choosing = true } }
+            }
+            .padding(20)
+        }
+        .frame(minWidth: 560, minHeight: 360)
+        .preferredColorScheme(.dark)
+        .onAppear { camera.start() }
+        .sheet(isPresented: $link.choosing) { PadSheet(link: link) { web.stop(); camera.setPaused(true) } }
+    }
+
+    @ViewBuilder private var macCamera: some View {
+        switch camera.access {
+        case .unknown: Text("Waiting for camera permission…").foregroundStyle(.secondary)
+        case .denied: denied
+        case .granted:
+            if camera.activeID == nil {
+                Text(camera.devices.isEmpty ? "No camera found" : "Starting camera…").foregroundStyle(.secondary)
+            } else {
+                Preview(session: camera.session, mirror: mirror, deviceID: camera.activeID,
+                        zoom: camera.zoom, aspect: camera.aspect)
+                    .gesture(MagnifyGesture()
+                        .onChanged { pinch in
+                            let start = pinchStart ?? camera.zoom
+                            pinchStart = start
+                            camera.setZoom(start * pinch.magnification)
+                        }
+                        .onEnded { _ in pinchStart = nil })
+            }
+        }
+    }
+
+    /// One zoom for whichever picture is showing.
+    private var zoomNow: CGFloat { usingWeb ? web.zoom : camera.zoom }
+    private func setZoom(_ value: CGFloat) {
+        if usingWeb { web.zoom = min(max(value, 1), WebCam.maxZoom) } else { camera.setZoom(value) }
+    }
+
+    private var zoomBar: some View {
+        HStack(spacing: 10) {
+            zoomKey("minus", "Zoom out (−)", "-") { setZoom(zoomNow - 0.5) }
+            Slider(value: Binding(get: { zoomNow }, set: setZoom), in: 1...Camera.maxZoom)
+                .controlSize(.small).frame(width: 150).accessibilityLabel("Zoom")
+            zoomKey("plus", "Zoom in (+)", "=") { setZoom(zoomNow + 0.5) }
+            Button(String(format: "%.1f×", zoomNow)) { setZoom(1) }
+                .monospacedDigit().frame(width: 38)
+                .keyboardShortcut("0", modifiers: []).help("Reset zoom (0)")
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
+    }
+
+    private func zoomKey(_ icon: String, _ label: String, _ key: KeyEquivalent, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).frame(width: 18, height: 18).contentShape(Rectangle()) }
+            .keyboardShortcut(key, modifiers: []).help(label).accessibilityLabel(label)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 18) {
+            Button(action: openLast) {
+                if let url = camera.lastFile, let image = NSImage(contentsOf: url) {
+                    Image(nsImage: image).resizable().scaledToFill()
+                        .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
+                } else {
+                    Image(systemName: camera.lastFile == nil ? "folder" : "film").font(.title2).frame(width: 44, height: 44)
+                }
+            }
+            .help("Show saved photos and videos").accessibilityLabel("Show saved photos and videos")
+
+            Button(action: snap) {
+                Circle().fill(.white).frame(width: 52, height: 52)
+                    .padding(4).overlay(Circle().stroke(.white, lineWidth: 2))
+            }
+            .keyboardShortcut(.space, modifiers: [])
+            .help("Take photo (Space)").accessibilityLabel("Take photo")
+
+            if usingPad {
+                Button { showDepth.toggle() } label: {
+                    Image(systemName: showDepth ? "photo" : "square.3.layers.3d").font(.title2).frame(width: 44, height: 44)
+                }
+                .keyboardShortcut("d", modifiers: [])
+                .help(showDepth ? "Show picture (D)" : "Show depth (D)").accessibilityLabel(showDepth ? "Show picture" : "Show depth")
+            } else if usingMac { Button(action: camera.toggleRecording) {
+                RoundedRectangle(cornerRadius: camera.isRecording ? 5 : 18).fill(.red)
+                    .frame(width: camera.isRecording ? 24 : 36, height: camera.isRecording ? 24 : 36)
+                    .frame(width: 44, height: 44)
+            }
+            .keyboardShortcut("r", modifiers: [])
+            .disabled(camera.isBusy)
+            .help(camera.isRecording ? "Stop recording (R)" : "Record video (R)")
+            .accessibilityLabel(camera.isRecording ? "Stop recording" : "Record video") }
+
+            Menu {
+                Picker("Camera", selection: Binding(
+                    get: { usingMac ? camera.activeID ?? "" : "" },
+                    set: { id in
+                        if !usingMac { link.disconnect(); web.stop(); camera.setPaused(false) }
+                        camera.select(id)
+                    })) {
+                    ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
+                }
+                .pickerStyle(.inline).disabled(camera.isRecording || camera.isBusy)
+                Button("iPad with depth…") { link.choosing = true }.disabled(camera.isRecording || camera.isBusy)
+                Button("iPad over Wi-Fi…") { link.disconnect(); camera.setPaused(true); web.start() }
+                    .disabled(camera.isRecording || camera.isBusy)
+                Toggle("Mirror preview", isOn: $mirror).disabled(!usingMac)
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title2)
+            }
+            .menuStyle(.button).menuIndicator(.hidden).frame(width: 44, height: 44)
+            .help("Camera and options").accessibilityLabel("Camera and options")
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+    }
+
+    private var denied: some View {
+        VStack(spacing: 12) {
+            Text("MacCam needs permission to use the camera.")
+            Button("Open Privacy Settings") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
+            }
+            Text("Turn MacCam on there, then reopen the app.").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func snap() {
+        if usingPad {
+            guard let shot = link.shot else { return }
+            camera.save(shot)
+        } else if usingWeb {
+            guard web.state == .live, let jpeg = web.jpeg else { return }
+            camera.savePhoto(jpeg)
+        } else { camera.takePhoto() }
+        flash = true
+        withAnimation(.easeOut(duration: 0.35)) { flash = false }
+    }
+
+    private func openLast() {
+        if let url = camera.lastFile, FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            try? FileManager.default.createDirectory(at: Camera.folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(Camera.folder)
+        }
+    }
+}
+
+struct RecordingClock: View {
+    let start: Date
+    var body: some View {
+        TimelineView(.periodic(from: start, by: 1)) { context in
+            let s = max(0, Int(context.date.timeIntervalSince(start)))
+            Label(String(format: "%d:%02d", s / 60, s % 60), systemImage: "record.circle")
+                .monospacedDigit().padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.red.opacity(0.85), in: Capsule())
+        }
+    }
+}
+
+struct Preview: NSViewRepresentable {
+    let session: AVCaptureSession
+    let mirror: Bool
+    let deviceID: String?  // a new camera means a new connection, so mirroring is reapplied
+
+    let zoom: CGFloat
+    let aspect: CGSize
+
+    /// `frameLayer` is the picture's exact outline and clips the enlarged preview,
+    /// so what's visible is what gets saved.
+    final class LayerView: NSView {
+        let preview: AVCaptureVideoPreviewLayer
+        let frameLayer = CALayer()
+        var zoom: CGFloat = 1
+        var aspect = CGSize(width: 16, height: 9)
+
+        init(session: AVCaptureSession) {
+            preview = AVCaptureVideoPreviewLayer(session: session)
+            super.init(frame: .zero)
+            preview.videoGravity = .resizeAspect
+            frameLayer.masksToBounds = true
+            frameLayer.addSublayer(preview)
+            wantsLayer = true
+            layer?.addSublayer(frameLayer)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layout() { super.layout(); place() }
+
+        func place() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            frameLayer.frame = AVMakeRect(aspectRatio: aspect, insideRect: bounds)
+            let size = frameLayer.bounds.size
+            preview.bounds = CGRect(origin: .zero, size: size)
+            preview.position = CGPoint(x: size.width / 2, y: size.height / 2)
+            preview.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+            CATransaction.commit()
+        }
+    }
+
+    func makeNSView(context: Context) -> LayerView { LayerView(session: session) }
+
+    func updateNSView(_ view: LayerView, context: Context) {
+        view.zoom = zoom
+        view.aspect = aspect
+        view.place()
+        guard let connection = view.preview.connection, connection.isVideoMirroringSupported else { return }
+        connection.automaticallyAdjustsVideoMirroring = false
+        connection.isVideoMirrored = mirror
+    }
+}
