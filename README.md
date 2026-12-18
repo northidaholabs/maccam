@@ -35,11 +35,6 @@ Safari warns the first time.
 Use this on a network you trust. Because you accept the warning by hand, someone interfering on a shared
 network (a hotel, a cafe) could put their own page in front of you and you would see the same warning.
 
-## iPad by cable
-
-Plug the iPad into the Mac, unlock it, and pick it from the Camera menu. MacCam shows the iPad's screen,
-so open the Camera app on the iPad to use it as a camera. It can take a few seconds to appear in the menu.
-
 ## Depth from an iPad Pro (DepthPad)
 
 1. Xcode > Settings > Accounts: sign in with your Apple account.
@@ -65,7 +60,6 @@ The link is encrypted with a key made from the pairing code.
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
 | DepthPad on a real iPad | Not tested |
-| iPad by cable: picture, photo, video | Works on an iPad Pro. The sound track came out silent |
 
 DepthPad in the simulator sends a box at 1 m and a wall at 3 m, so you can try the depth view without an iPad.
 Set its code with `SIMCTL_CHILD_DEPTHPAD_CODE`.

@@ -9,7 +9,7 @@ final class Recorder: NSObject {
     let audioOutput = AVCaptureAudioDataOutput()
     var onStart: (() -> Void)?
     var onFinish: ((URL, Error?) -> Void)?
-    /// Called when the picture's size is first known or changes (an iPad being turned, for one).
+    /// Called when the picture's size is first known or changes.
     var onSize: ((CGSize) -> Void)?
     private var size = CGSize.zero
 
@@ -40,28 +40,6 @@ final class Recorder: NSObject {
     }
 
     func setZoom(_ value: CGFloat) { queue.async { self.zoom = value } }
-
-    private var wantsStill: ((Data?) -> Void)?
-    private let stillContext = CIContext()
-
-    /// Hands back the next video frame as a JPEG, cropped to the zoom. For sources that can't take a photo
-    /// the usual way, such as a cabled iPad.
-    func grabStill(_ done: @escaping (Data?) -> Void) {
-        queue.async {
-            self.wantsStill?(nil)
-            self.wantsStill = done
-            self.queue.asyncAfter(deadline: .now() + 2) {
-                if let waiting = self.wantsStill { self.wantsStill = nil; waiting(nil) }
-            }
-        }
-    }
-
-    private func still(from frame: CVPixelBuffer) -> Data? {
-        let source = CIImage(cvPixelBuffer: frame)
-        let image = source.cropped(to: Self.cropRect(source.extent, zoom: zoom))
-        return stillContext.jpegRepresentation(of: image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                               options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92])
-    }
 
     /// The file is created when the first frame arrives, because that gives the video size.
     func start(url: URL, audioSettings: [String: Any]?) {
@@ -154,7 +132,6 @@ extension Recorder: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudio
             guard let frame = CMSampleBufferGetImageBuffer(sample) else { return }
             let now = CGSize(width: CVPixelBufferGetWidth(frame), height: CVPixelBufferGetHeight(frame))
             if now != size, now.width > 0, now.height > 0 { size = now; onSize?(now) }
-            if let done = wantsStill { wantsStill = nil; done(still(from: frame)) }
             write(frame: frame, at: CMSampleBufferGetPresentationTimeStamp(sample))
         } else if url != nil {
             heardSound = true

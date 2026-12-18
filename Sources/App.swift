@@ -95,7 +95,7 @@ struct ContentView: View {
             if camera.activeID == nil {
                 Text(camera.devices.isEmpty ? "No camera found" : "Starting camera…").foregroundStyle(.secondary)
             } else {
-                Preview(session: camera.session, mirror: mirror && !camera.showsScreen, deviceID: camera.activeID,
+                Preview(session: camera.session, mirror: mirror, deviceID: camera.activeID,
                         zoom: camera.zoom, aspect: camera.aspect)
                     .gesture(MagnifyGesture()
                         .onChanged { pinch in

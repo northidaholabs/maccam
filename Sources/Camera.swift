@@ -1,7 +1,6 @@
 import AVFoundation
 import AppKit
 import CoreImage
-import CoreMediaIO
 
 /// Owns the capture session. Published state is main-thread only; session work runs on `queue`.
 final class Camera: NSObject, ObservableObject {
@@ -10,8 +9,6 @@ final class Camera: NSObject, ObservableObject {
     @Published var access: Access = .unknown
     @Published var devices: [AVCaptureDevice] = []
     @Published var activeID: String?
-    /// True for a cabled iPad or iPhone, which shows its screen: never mirrored, or its text reads backwards.
-    @Published private(set) var showsScreen = false
     @Published var isRecording = false
     @Published var isBusy = false
     @Published var recordingStart: Date?
@@ -49,20 +46,9 @@ final class Camera: NSObject, ObservableObject {
         AVCaptureDevice.requestAccess(for: .video) { ok in
             DispatchQueue.main.async {
                 self.access = ok ? .granted : .denied
-                if ok { Self.allowCabledScreens(); self.watchDevices(); self.refreshDevices() }
+                if ok { self.watchDevices(); self.refreshDevices() }
             }
         }
-    }
-
-    /// Lets a cabled iPad or iPhone appear as a video source (its screen).
-    private static func allowCabledScreens() {
-        var address = CMIOObjectPropertyAddress(
-            mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyAllowScreenCaptureDevices),
-            mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-            mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
-        var allow: UInt32 = 1
-        CMIOObjectSetPropertyData(CMIOObjectID(kCMIOObjectSystemObject), &address, 0, nil,
-                                  UInt32(MemoryLayout<UInt32>.size), &allow)
     }
 
     private func watchDevices() {
@@ -82,10 +68,6 @@ final class Camera: NSObject, ObservableObject {
         devices = AVCaptureDevice.DiscoverySession(
             deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
             mediaType: .video, position: .unspecified).devices
-        // A cabled iPad or iPhone shows its screen as a combined picture-and-sound source.
-        devices += AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.external], mediaType: .muxed, position: .unspecified).devices
-            .filter { d in !devices.contains(where: { $0.uniqueID == d.uniqueID }) }
         if let id = activeID, devices.contains(where: { $0.uniqueID == id }) { return }
         // Unplugged mid-recording: save what we have; finishing calls back here to pick another camera.
         if isRecording { if !isBusy { toggleRecording() }; return }
@@ -123,10 +105,9 @@ final class Camera: NSObject, ObservableObject {
                 if !self.session.isRunning, !self.paused { self.session.startRunning() }
                 let size = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
                 DispatchQueue.main.async {
-                    // A cabled iPad reports no size up front; the first frame gives it (see `onSize`).
+                    // Some sources report no size up front; the first frame gives it (see `onSize`).
                     if size.width > 0, size.height > 0 { self.aspect = CGSize(width: Int(size.width), height: Int(size.height)) }
                     self.activeID = id
-                    self.showsScreen = device.hasMediaType(.muxed)
                     self.setZoom(1)
                 }
             } catch {
@@ -181,16 +162,6 @@ final class Camera: NSObject, ObservableObject {
         guard activeID != nil else { return }
         let zoom = zoom
         queue.async {
-            // A cabled iPad or iPhone can't take a photo the usual way, so save the next video frame instead.
-            if self.videoInput?.device.hasMediaType(.muxed) == true {
-                guard self.recorder.videoOutput.connection(with: .video)?.isActive == true else {
-                    return self.say("The camera isn't ready yet.")
-                }
-                return self.recorder.grabStill { jpeg in
-                    guard let jpeg else { return self.say("Couldn't take the photo. Is the iPad unlocked?") }
-                    self.savePhoto(jpeg)
-                }
-            }
             guard self.photoOutput.connection(with: .video)?.isActive == true else {
                 return self.say("The camera isn't ready yet.")
             }
