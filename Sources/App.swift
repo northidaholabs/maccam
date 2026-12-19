@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         super.init()
         link.walk.newFolder = { try Camera.newFile("Walk", nil) }
+        link.walk.restoreBase()
         link.walk.finished = { [camera] result in
             switch result {
             case .success(let map): camera.lastFile = map; camera.message = nil

@@ -42,18 +42,34 @@ final class Walk: ObservableObject {
 
     /// Work from a tripod scan (a PLY in the scanner's own frame), or from none. Takes effect at the next walk-around.
     func useBase(_ url: URL?, problem: @escaping (String) -> Void = { _ in }) {
-        guard let url else { lock.withLock { base = nil }; baseName = nil; return }
+        guard let url else {
+            lock.withLock { base = nil }
+            baseName = nil
+            UserDefaults.standard.removeObject(forKey: Self.remembered)
+            return
+        }
         readingBase = true
         DispatchQueue.global(qos: .userInitiated).async {
             let read = Result { try Base(url: url) }
             DispatchQueue.main.async {
                 self.readingBase = false
                 switch read {
-                case .success(let base): self.useBase(base)
+                case .success(let base):
+                    self.useBase(base)
+                    UserDefaults.standard.set(url.path, forKey: Self.remembered)  // so it is there next time MacCam opens
                 case .failure(let error): problem(error.localizedDescription)
                 }
             }
         }
+    }
+
+    private static let remembered = "tripodScan"
+
+    /// At launch: take up the tripod scan that was in use last time, if its file is still there.
+    func restoreBase() {
+        guard let path = UserDefaults.standard.string(forKey: Self.remembered) else { return }
+        guard FileManager.default.fileExists(atPath: path) else { UserDefaults.standard.removeObject(forKey: Self.remembered); return }
+        useBase(URL(fileURLWithPath: path)) { _ in UserDefaults.standard.removeObject(forKey: Self.remembered) }
     }
 
     func useBase(_ base: Base) { lock.withLock { self.base = base }; baseName = base.name }
