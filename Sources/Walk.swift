@@ -10,6 +10,11 @@ final class Walk: ObservableObject {
     @Published private(set) var points = 0
     @Published private(set) var map: CGImage?
     @Published private(set) var hint: String?
+    /// With a base scan in use: the share of its shadows filled so far, 0...1.
+    @Published private(set) var filled: Float?
+    /// The tripod scan being worked from, if any, and whether one is being read in.
+    @Published private(set) var baseName: String?
+    @Published private(set) var readingBase = false
 
     /// Set by the app: where a scan goes, and what to do once it is saved (or wasn't).
     var newFolder: () throws -> URL = { throw CocoaError(.fileWriteUnknown) }
@@ -24,6 +29,34 @@ final class Walk: ObservableObject {
     private var lastAsk: Int?
     private let queue = DispatchQueue(label: "maccam.walk", qos: .userInitiated)
     private var scene = Scene()  // `queue` only
+    private var base: Base?  // lock
+    private var note: (packed: Data, serial: Int)?  // lock
+
+    /// The newest shadow note for the iPad, if there is one it hasn't had (`after` is the serial it last got).
+    func note(after serial: Int) -> (packed: Data, serial: Int)? { lock.withLock { note.flatMap { $0.serial > serial ? $0 : nil } } }
+
+    private func tell(_ shadows: ShadowNote) {
+        guard let packed = shadows.packed() else { return }
+        lock.withLock { note = (packed, (note?.serial ?? 0) + 1) }
+    }
+
+    /// Work from a tripod scan (a PLY in the scanner's own frame), or from none. Takes effect at the next walk-around.
+    func useBase(_ url: URL?, problem: @escaping (String) -> Void = { _ in }) {
+        guard let url else { lock.withLock { base = nil }; baseName = nil; return }
+        readingBase = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let read = Result { try Base(url: url) }
+            DispatchQueue.main.async {
+                self.readingBase = false
+                switch read {
+                case .success(let base): self.useBase(base)
+                case .failure(let error): problem(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func useBase(_ base: Base) { lock.withLock { self.base = base }; baseName = base.name }
 
     var isRunning: Bool { lock.withLock { running != 0 } }
     /// What the iPad is told after each frame, so its own screen can show whether a scan is on.
@@ -39,8 +72,13 @@ final class Walk: ObservableObject {
             return runs
         }
         guard let run else { return }
-        queue.async { self.scene = Scene(run: run, folder: Result { try self.newFolder() }) }
-        DispatchQueue.main.async { self.start = Date(); self.points = 0; self.map = nil; self.hint = nil }
+        let base = lock.withLock { self.base }
+        queue.async { self.scene = Scene(run: run, folder: Result { try self.newFolder() }, base: base) }
+        DispatchQueue.main.async {
+            self.start = Date(); self.points = 0; self.map = nil
+            self.filled = base == nil ? nil : 0
+            self.hint = base == nil ? nil : Filling.look
+        }
     }
 
     func finish(then: (() -> Void)? = nil) {
@@ -49,9 +87,11 @@ final class Walk: ObservableObject {
         queue.async {
             let scene = self.scene
             self.scene = Scene()
+            if scene.fills { self.tell(ShadowNote(state: .off)) }  // clears the iPad's screen
             let result = Result { try scene.save() }
             DispatchQueue.main.async {
-                self.start = nil; self.map = nil; self.hint = nil
+                // Unless another scan was started while this one was being saved.
+                if !self.isRunning { self.start = nil; self.map = nil; self.hint = nil; self.filled = nil }
                 self.finished(result)
                 then?()
             }
@@ -79,11 +119,13 @@ final class Walk: ObservableObject {
             defer { self.lock.withLock { self.busy = false } }
             guard self.scene.run == run else { return }
             let news = self.scene.add(shot)
+            if let shadows = news.shadows { self.tell(shadows) }
             if news.stop { self.finish() }
             DispatchQueue.main.async {
                 guard self.start != nil, !news.stop else { return }
                 self.hint = news.hint
                 self.points = news.points
+                self.filled = news.filled
                 if let map = news.map { self.map = map }
             }
         }
@@ -91,7 +133,7 @@ final class Walk: ObservableObject {
 }
 
 private struct Scene {
-    struct News { var hint: String?; var points = 0; var map: CGImage?; var stop = false }
+    struct News { var hint: String?; var points = 0; var filled: Float?; var map: CGImage?; var shadows: ShadowNote?; var stop = false }
 
     static let voxel: Float = 0.01  // one point kept per centimeter cube
     static let limit = 4_000_000
@@ -115,9 +157,13 @@ private struct Scene {
     private var eye: Float = 0  // height of the iPad when the scan began
     private var low = SIMD3<Float>(repeating: .infinity), high = SIMD3<Float>(repeating: -.infinity)
     private var drawn = Date.distantPast
+    private var filling: Filling?
+    private var told = Date.distantPast
+    var fills: Bool { filling != nil }
 
-    init(run: Int = 0, folder: Result<URL, Error> = .failure(Walk.Empty())) {
+    init(run: Int = 0, folder: Result<URL, Error> = .failure(Walk.Empty()), base: Base? = nil) {
         self.run = run
+        filling = base.map(Filling.init)
         // The folder is made at the start so each kept frame can go straight to disk instead of piling up in memory.
         self.folder = folder.flatMap { url in
             Result { try FileManager.default.createDirectory(at: url.appendingPathComponent("frames"), withIntermediateDirectories: true); return url }
@@ -129,7 +175,7 @@ private struct Scene {
 
     mutating func add(_ shot: DepthShot) -> News {
         let header = shot.frame.header
-        var news = News(points: xyz.count / 3)
+        var news = News(points: xyz.count / 3, filled: filling?.progress)
         guard let pose = header.pose, pose.count == 16 else {
             news.hint = "Update DepthPad on the iPad to use walk-around."
             return news
@@ -158,8 +204,17 @@ private struct Scene {
             path.append((Date().timeIntervalSince(began), here))
             keep(shot, lens)
             low = simd_min(low, here); high = simd_max(high, here)
-            place(shot, lens, colors)
+            let seen = place(shot, lens, colors)
+            filling?.add(seen, from: here)
             news.points = xyz.count / 3
+        }
+        if let filling {
+            news.filled = filling.progress
+            news.hint = news.hint ?? filling.hint ?? (filling.grid.total == 0 ? "The tripod scan has no shadows within reach to fill." : nil)
+            if Date().timeIntervalSince(told) > 1 {
+                told = Date()
+                news.shadows = filling.note(near: here)
+            }
         }
         if Date().timeIntervalSince(drawn) > 0.5 {
             drawn = Date()
@@ -184,7 +239,11 @@ private struct Scene {
         ])
     }
 
-    private mutating func place(_ shot: DepthShot, _ lens: simd_float4x4, _ colors: [UInt8]) {
+    /// Adds the frame's points to the scene. Answers with everything it saw, new or not, in the iPad's frame.
+    @discardableResult
+    private mutating func place(_ shot: DepthShot, _ lens: simd_float4x4, _ colors: [UInt8]) -> [SIMD3<Float>] {
+        var all: [SIMD3<Float>] = []
+        all.reserveCapacity(shot.width * shot.height)
         let k = shot.frame.header, w = shot.width, h = shot.height, meters = shot.meters
         let confidence = [UInt8](shot.frame.confidence)
         for v in 0..<h - 1 { for u in 0..<w - 1 {
@@ -194,6 +253,7 @@ private struct Scene {
             let jump = 0.03 * d + 0.01
             guard abs(meters[i + 1] - d) < jump, abs(meters[i + w] - d) < jump else { continue }
             let p = lens * SIMD4((Float(u) - k.cx) / k.fx * d, -(Float(v) - k.cy) / k.fy * d, -d, 1)
+            all.append(SIMD3(p.x, p.y, p.z))
             let cell = SIMD3(p.x, p.y, p.z) / Self.voxel
             let x = Int(cell.x.rounded(.down)) + 1 << 20, y = Int(cell.y.rounded(.down)) + 1 << 20,
                 z = Int(cell.z.rounded(.down)) + 1 << 20
@@ -204,12 +264,15 @@ private struct Scene {
             from.append(Int32(path.count))
             low = simd_min(low, SIMD3(p.x, p.y, p.z)); high = simd_max(high, SIMD3(p.x, p.y, p.z))
         } }
+        return all
     }
 
     /// The scan seen from above, with the way walked and where the iPad is now.
     /// The way the iPad faced when DepthPad started is up. Anything well above the iPad (the ceiling) is left out.
     func picture(size requested: Int? = nil) -> CGImage? {
         guard !path.isEmpty else { return nil }
+        // With a base scan, and once the iPad has been found in it, show the base and its shadows instead.
+        if let based = filling?.picture(size: requested ?? 1024, path: path.map(\.at), here: here, facing: facing) { return based }
         let span = max(high.x - low.x, high.z - low.z, 1)
         let size = requested ?? min(max(Int(span * 100 / 0.9), 256), 2048)
         let scale = Float(size) * 0.9 / span, half = Float(size) / 2
@@ -296,6 +359,10 @@ private struct Scene {
             ]
             try JSONSerialization.data(withJSONObject: about, options: [.prettyPrinted, .sortedKeys])
                 .write(to: folder.appendingPathComponent("frames.json"))
+            if let fit = filling?.report {
+                try JSONSerialization.data(withJSONObject: fit, options: [.prettyPrinted, .sortedKeys])
+                    .write(to: folder.appendingPathComponent("fit.json"))
+            }
             let map = folder.appendingPathComponent("map.png")
             guard let image = picture(), let file = CGImageDestinationCreateWithURL(map as CFURL, "public.png" as CFString, 1, nil)
             else { throw CocoaError(.fileWriteUnknown) }

@@ -3,11 +3,10 @@ import CoreImage
 import UIKit
 
 #if targetEnvironment(simulator)
-/// The simulator has no depth camera: send a made-up one, carried in a slow circle around an empty room
-/// 4 m wide, 2.5 m high and 5 m long, turning and tilting as it goes.
+/// The simulator has no depth camera: send a made-up one, carried in a slow circle around the made-up room
+/// (`SimRoom`), turning and tilting as it goes.
 final class DepthSource: NSObject {
     static let supported = true
-    static let low = SIMD3<Float>(-2, -1.2, -2.5), high = SIMD3<Float>(2, 1.3, 2.5)
     var onLost: ((Bool) -> Void)?
     private let sender: Sender
     private var timer: DispatchSourceTimer?
@@ -34,10 +33,8 @@ final class DepthSource: NSObject {
         for v in 0..<h { for u in 0..<w {
             // A ray whose z is -1 in the camera reaches a wall after exactly "depth" steps.
             let ray = turn * SIMD3((Float(u) - 128) / f, -(Float(v) - 96) / f, -1)
-            var steps = Float.infinity
-            for axis in 0..<3 where ray[axis] != 0 {
-                steps = min(steps, ((ray[axis] > 0 ? Self.high[axis] : Self.low[axis]) - at[axis]) / ray[axis])
-            }
+            // The room is described with z up; the camera's world, like ARKit's, has y up.
+            let steps = SimRoom.reach(from: SIMD3(at.x, -at.z, at.y), along: SIMD3(ray.x, -ray.z, ray.y))
             depth[v * w + u] = Float16(steps)
             if u >= 240 { confidence[v * w + u] = 0 }
         } }

@@ -56,7 +56,9 @@ struct ContentView: View {
         ZStack(alignment: .bottom) {
             Color.black.ignoresSafeArea()
             #if !targetEnvironment(simulator)
-            if DepthSource.supported { CameraView(session: model.source.session).ignoresSafeArea() }
+            if DepthSource.supported {
+                CameraView(session: model.source.session, places: sender.walking ? sender.shadows?.places ?? [] : []).ignoresSafeArea()
+            }
             #endif
             panel.padding(20).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(30)
         }
@@ -73,6 +75,13 @@ struct ContentView: View {
                 if sender.walking {
                     if model.lost {
                         Text("Lost its place. Hold still, facing something with detail.").foregroundStyle(.orange)
+                    } else if let shadows = sender.shadows {
+                        switch shadows.state {
+                        case .finding: Text("Look around the room, walls and corners too, so the Mac can find where you are.")
+                        case .stray: Text("Point at something the scanner saw, so the Mac keeps your place.").foregroundStyle(.orange)
+                        default: Text(shadows.places.isEmpty ? "No shadows left in reach."
+                                                             : "Shadows \(shadows.filled)% filled. Point at the red.")
+                        }
                     } else {
                         Text("Walk slowly. Sweep across the walls and floor.")
                     }
@@ -95,13 +104,44 @@ struct ContentView: View {
 }
 
 #if !targetEnvironment(simulator)
+/// The camera's view, with the tripod scan's open shadows drawn on the room as red marks.
+/// They show through whatever is in front of them: a mark behind a desk means go and look behind the desk.
 struct CameraView: UIViewRepresentable {
     let session: ARSession
+    let places: [SIMD3<Float>]
+
+    final class Marks {
+        let node = SCNNode()
+        var shown: [SIMD3<Float>] = []
+
+        func show(_ places: [SIMD3<Float>]) {
+            guard places != shown else { return }
+            shown = places
+            guard !places.isEmpty else { node.geometry = nil; return }
+            let element = SCNGeometryElement(indices: (0..<Int32(places.count)).map { $0 }, primitiveType: .point)
+            element.pointSize = 0.1  // meters, so near marks look bigger than far ones
+            element.minimumPointScreenSpaceRadius = 3
+            element.maximumPointScreenSpaceRadius = 60
+            let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: places.map { SCNVector3($0) })], elements: [element])
+            let material = SCNMaterial()
+            material.lightingModel = .constant
+            material.diffuse.contents = UIColor.systemRed.withAlphaComponent(0.6)
+            material.readsFromDepthBuffer = false
+            material.writesToDepthBuffer = false
+            geometry.materials = [material]
+            node.geometry = geometry
+        }
+    }
+
+    func makeCoordinator() -> Marks { Marks() }
+
     func makeUIView(context: Context) -> ARSCNView {
         let view = ARSCNView()
         view.session = session
+        view.scene.rootNode.addChildNode(context.coordinator.node)
         return view
     }
-    func updateUIView(_ view: ARSCNView, context: Context) {}
+
+    func updateUIView(_ view: ARSCNView, context: Context) { context.coordinator.show(places) }
 }
 #endif

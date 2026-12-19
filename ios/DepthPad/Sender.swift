@@ -9,6 +9,8 @@ final class Sender: ObservableObject {
     @Published private(set) var problem: String?
     /// Whether the Mac is building a walk-around scan, as it last said.
     @Published private(set) var walking = false
+    /// With a tripod scan in use on the Mac: how the filling is going and where its shadows are still open.
+    @Published private(set) var shadows: ShadowNote?
 
     private let queue = DispatchQueue(label: "depthpad.sender")
     private var listener: NWListener?
@@ -17,6 +19,7 @@ final class Sender: ObservableObject {
     private var unacknowledged = 0
     private var lastSent = Date.distantPast
     private var ask = 0
+    private var inbox = Data()  // answers from the Mac not yet read through
 
     init() {
         var saved = UserDefaults.standard.string(forKey: "code") ?? ""
@@ -78,6 +81,7 @@ final class Sender: ObservableObject {
         }
         guard let ask, var frame = try? make() else { return }
         frame.header.ask = ask
+        frame.header.speaks = 2
         guard let data = try? Wire.encode(frame) else { return }
         queue.async {
             guard let active = self.active else { return }
@@ -101,6 +105,8 @@ final class Sender: ObservableObject {
                 self.active?.cancel()
                 self.active = connection
                 self.unacknowledged = 0
+                self.inbox = Data()
+                DispatchQueue.main.async { self.walking = false; self.shadows = nil }  // nothing carries over from another Mac
                 self.show(connected: true)
                 self.readAcks(connection)
             case .failed, .cancelled, .waiting:
@@ -117,15 +123,44 @@ final class Sender: ObservableObject {
     private func readAcks(_ connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64) { [weak self] data, _, done, error in
             guard let self, self.active === connection else { return }
-            self.unacknowledged = max(0, self.unacknowledged - (data?.count ?? 0))
-            if let last = data?.last { DispatchQueue.main.async { self.walking = last == Wire.walking } }
+            self.inbox.append(data ?? Data())
+            guard self.read() else { connection.cancel(); self.drop(); return }
             if done || error != nil { connection.cancel(); self.drop() } else { self.readAcks(connection) }
         }
     }
 
-    private func drop() { active = nil; unacknowledged = 0; show(connected: false) }
+    /// Works through what the Mac has sent: one byte per frame it took, and now and then a shadow note.
+    /// False if it sent something that makes no sense.
+    private func read() -> Bool {
+        var walking: Bool?, note: ShadowNote?
+        while let first = inbox.first {
+            if first == Wire.note {
+                guard inbox.count >= 5 else { break }
+                let length = inbox.dropFirst().prefix(4).reduce(0) { $0 << 8 | Int($1) }
+                guard length > 0, length <= Wire.noteLimit else { return false }
+                guard inbox.count >= 5 + length else { break }
+                guard let read = ShadowNote(body: Data(inbox.dropFirst(5).prefix(length))) else { return false }
+                note = read
+                inbox = Data(inbox.dropFirst(5 + length))
+            } else {
+                guard first == Wire.idle || first == Wire.walking else { return false }
+                unacknowledged = max(0, unacknowledged - 1)
+                walking = first == Wire.walking
+                inbox = Data(inbox.dropFirst())
+            }
+        }
+        if walking != nil || note != nil {
+            DispatchQueue.main.async {
+                if let walking { self.walking = walking }
+                if let note { self.shadows = note.state == .off ? nil : note }
+            }
+        }
+        return true
+    }
+
+    private func drop() { active = nil; unacknowledged = 0; inbox = Data(); show(connected: false) }
     private func show(connected: Bool) {
-        DispatchQueue.main.async { self.connected = connected; if !connected { self.walking = false } }
+        DispatchQueue.main.async { self.connected = connected; if !connected { self.walking = false; self.shadows = nil } }
     }
     private func show(_ problem: String?) { DispatchQueue.main.async { self.problem = problem } }
 }

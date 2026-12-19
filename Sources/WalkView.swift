@@ -29,7 +29,8 @@ struct WalkStatus: View {
                 VStack(alignment: .leading, spacing: 8) {
                     TimelineView(.periodic(from: start, by: 1)) { context in
                         let s = max(0, Int(context.date.timeIntervalSince(start)))
-                        Label(String(format: "%d:%02d   %@ points", s / 60, s % 60, walk.points.formatted()), systemImage: "figure.walk")
+                        let doing = walk.filled.map { "Shadows \(Int(($0 * 100).rounded(.down)))% filled" } ?? "\(walk.points.formatted()) points"
+                        Label(String(format: "%d:%02d   %@", s / 60, s % 60, doing), systemImage: "figure.walk")
                             .monospacedDigit().padding(.horizontal, 12).padding(.vertical, 6)
                             .background(.red.opacity(0.85), in: Capsule())
                     }

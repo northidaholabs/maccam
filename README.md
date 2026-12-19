@@ -73,6 +73,30 @@ They take about 2.5 MB for each second of walking. Readings beyond 4.5 m are lef
 Against a Trimble X9 scan of the same office, a 50 second walk agreed within 16 mm at the walls and read the
 room 16 to 26 mm narrower over about 3.5 m.
 
+### Filling in a tripod scan
+
+A scanner on a tripod sees a room from one spot, so whatever is behind a desk or round a corner is missing
+from its scan. MacCam can show those shadows and have you fill them with the iPad.
+
+1. In MacCam choose **File > Fill In a Tripod Scan…** and pick the scan: a binary PLY in the scanner's own
+   frame (meters, z up, the scanner at the origin).
+2. Start a walk-around scan and look around the room. After a few seconds MacCam works out where the iPad is
+   in the tripod scan.
+3. The map in MacCam becomes the tripod scan seen from above, with its shadows in red. On the iPad the same
+   shadows are red marks on the camera picture, drawn through whatever is in front of them. Point the iPad at
+   them. They turn green on the Mac and vanish on the iPad as they fill, and both screens say what share is done.
+
+MacCam checks the iPad's position against the tripod scan several times a second and corrects it. If the two
+stop agreeing it stops filling and asks you to look around again. It needs walls to find the iPad: a floor
+alone fits anywhere, and a bare rectangular room looks the same turned half way round, so it waits until it
+has seen something that settles it.
+
+The saved folder gains `fit.json`: the 4×4 matrix that takes `points.ply` into the tripod scan's frame (a turn
+about the vertical and a shift), how many shadow cubes there were and how many were filled. Shadows are counted
+in 5 cm cubes, out to 12 m from the scanner.
+
+`./test.sh` runs the checks for all of this against a made-up room.
+
 The link is encrypted with a key made from the pairing code.
 
 ## What has been tested
@@ -84,10 +108,11 @@ The link is encrypted with a key made from the pairing code.
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
 | Walk-around scan | Works in the iOS simulator (every point within 2 mm of the made-up room's walls) and on an iPad Pro: a 14 m walk around a room gave a level floor and ceiling (0.3° off) and square walls, each about 2 cm thick in the scan. Sizes not yet checked against a tape |
+| Filling in a tripod scan | Works in the iOS simulator: the iPad found within 1 cm, shadows filling on both screens. The fit agrees with a Trimble X9 scan of a real office. The red marks on a real iPad have not been tried yet |
 | DepthPad on a real iPad | Works on an iPad Pro over Wi-Fi: live depth, click to measure, saved capture. Accuracy not yet checked against a tape |
 
-DepthPad in the simulator sends a made-up camera circling an empty room 4 m wide, 2.5 m high and 5 m long,
-so you can try the depth view and walk-around scans without an iPad.
+DepthPad in the simulator sends a made-up camera circling a room 4 m wide, 2.5 m high and 5 m long with a
+desk and a pillar in it, so you can try the depth view and walk-around scans without an iPad.
 Set its code with `SIMCTL_CHILD_DEPTHPAD_CODE`.
 
 ## License

@@ -21,6 +21,8 @@ struct MacCamApp: App {
                     delegate.link.disconnect(); delegate.camera.setPaused(true); delegate.web.start()
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+                Divider()
+                BaseMenu(walk: delegate.link.walk, camera: delegate.camera)
             }
             CommandMenu("Camera") { CameraMenu(camera: delegate.camera, link: delegate.link, web: delegate.web) }
         }
@@ -320,6 +322,28 @@ private func smallPicture(_ url: URL) -> CGImage? {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, [
         kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceThumbnailMaxPixelSize: 176] as CFDictionary)
+}
+
+/// Choosing a tripod scan for walk-around scans to fill in.
+struct BaseMenu: View {
+    @ObservedObject var walk: Walk
+    @ObservedObject var camera: Camera
+
+    var body: some View {
+        Button(walk.readingBase ? "Reading the Tripod Scan…" : "Fill In a Tripod Scan…") {
+            let panel = NSOpenPanel()
+            panel.message = "Choose a tripod scan saved as a PLY file. Walk-around scans will show what it missed and fill it in."
+            panel.allowedContentTypes = [.init(filenameExtension: "ply") ?? .data]
+            if panel.runModal() == .OK, let url = panel.url {
+                camera.message = nil
+                walk.useBase(url) { camera.message = $0 }
+            }
+        }
+        .disabled(walk.readingBase || walk.start != nil)
+        if let name = walk.baseName {
+            Button("Stop Filling In “\(name)”") { walk.useBase(nil) }.disabled(walk.start != nil)
+        }
+    }
 }
 
 /// The cameras, in the menu bar as well as behind the options button.

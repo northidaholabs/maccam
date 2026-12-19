@@ -3,6 +3,7 @@ import Compression
 import Foundation
 import Network
 import Security
+import simd
 
 /// One picture with its matching depth map, as sent from the iPad to the Mac.
 struct DepthFrame {
@@ -21,6 +22,8 @@ struct DepthFrame {
         var world: Int? = nil
         /// Goes up by one each time the walk-around button on the iPad is pressed.
         var ask: Int? = nil
+        /// What the sender understands of the Mac's answers: 2 means it can take shadow notes as well as the one-byte answers.
+        var speaks: Int? = nil
     }
 
     var header: Header
@@ -37,6 +40,9 @@ enum Wire {
     static let prefixLength = 12
     /// After each frame the Mac answers with one byte, which also says whether a walk-around scan is on.
     static let idle: UInt8 = 1, walking: UInt8 = 2
+    /// Between those answers the Mac may send a shadow note: this byte, a big-endian UInt32 length, then that many bytes.
+    static let note: UInt8 = 3
+    static let noteLimit = 200_000
     private static let limits = [4_096, 16_000_000, 8_000_000]
 
     struct Bad: LocalizedError { var errorDescription: String? { "The iPad sent something MacCam couldn't read." } }
@@ -84,6 +90,53 @@ enum Wire {
         return DepthFrame(header: header, jpeg: jpeg, depth: raw.subdata(in: 0..<count * 2),
                           confidence: raw.subdata(in: count * 2..<count * 3))
     }
+}
+
+/// What the Mac tells the iPad while a walk-around scan is filling in a tripod scan:
+/// how it is going, and where the tripod scan's shadows are still open, in the iPad's own frame.
+struct ShadowNote: Equatable {
+    enum State: UInt8 { case off = 0, finding = 1, filling = 2, stray = 3 }
+    static let most = 6000
+
+    var state: State
+    /// 0...100
+    var filled: UInt8
+    /// Meters, in the frame the iPad's positions are in (y up).
+    var places: [SIMD3<Float>]
+
+    /// Packed: state, percent, a little-endian UInt16 count, then x, y, z per place as little-endian Int16 centimeters.
+    func packed() -> Data? {
+        let places = places.prefix(Self.most)
+        var raw = Data([state.rawValue, min(filled, 100)])
+        withUnsafeBytes(of: UInt16(places.count).littleEndian) { raw.append(contentsOf: $0) }
+        for p in places { for v in [p.x, p.y, p.z] {
+            withUnsafeBytes(of: Int16(max(-32000, min(32000, (v * 100).rounded()))).littleEndian) { raw.append(contentsOf: $0) }
+        } }
+        guard let body = try? (raw as NSData).compressed(using: .lzfse) as Data else { return nil }
+        var out = Data([Wire.note])
+        withUnsafeBytes(of: UInt32(body.count).bigEndian) { out.append(contentsOf: $0) }
+        return out + body
+    }
+
+    /// Reads the bytes after the marker and length. Unpacks into a buffer no bigger than the largest honest note.
+    init?(body: Data) {
+        let limit = 4 + Self.most * 6
+        var raw = [UInt8](repeating: 0, count: limit + 1)
+        let size = body.withUnsafeBytes { input in
+            compression_decode_buffer(&raw, limit + 1, input.bindMemory(to: UInt8.self).baseAddress!, body.count, nil, COMPRESSION_LZFSE)
+        }
+        guard !body.isEmpty, size >= 4, size <= limit, let state = State(rawValue: raw[0]) else { return nil }
+        let count = Int(raw[2]) | Int(raw[3]) << 8
+        guard size == 4 + count * 6 else { return nil }
+        self.state = state
+        filled = min(raw[1], 100)
+        places = (0..<count).map { i in
+            func value(_ k: Int) -> Float { Float(Int16(bitPattern: UInt16(raw[4 + i * 6 + k * 2]) | UInt16(raw[5 + i * 6 + k * 2]) << 8)) / 100 }
+            return SIMD3(value(0), value(1), value(2))
+        }
+    }
+
+    init(state: State, filled: UInt8 = 0, places: [SIMD3<Float>] = []) { self.state = state; self.filled = filled; self.places = places }
 }
 
 /// The pairing code shown on the iPad. Both ends turn it into the encryption key,

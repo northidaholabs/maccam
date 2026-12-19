@@ -148,6 +148,7 @@ final class DepthLink: ObservableObject {
     private var browser: NWBrowser?
     private var connection: NWConnection?  // main thread
     private var attempt = 0  // main thread
+    private var noteSent = 0  // `queue`: the last shadow note this connection was sent
 
     static func name(_ pad: NWBrowser.Result) -> String {
         if case .service(let name, _, _, _) = pad.endpoint { return name }
@@ -237,6 +238,10 @@ final class DepthLink: ObservableObject {
                 let shot = try DepthShot(Wire.decode(body, lengths: lengths))
                 self?.walk.offer(shot)
                 connection.send(content: self?.walk.ack ?? Data([Wire.idle]), completion: .contentProcessed { _ in })
+                if let self, (shot.frame.header.speaks ?? 1) >= 2, let note = self.walk.note(after: self.noteSent) {
+                    self.noteSent = note.serial
+                    connection.send(content: note.packed, completion: .contentProcessed { _ in })
+                }
                 DispatchQueue.main.async {
                     guard let self, self.connection === connection else { return }
                     self.shot = shot
