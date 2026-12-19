@@ -61,6 +61,7 @@ struct ContentView: View {
             }
             #endif
             panel.padding(20).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(30)
+            if sender.walking, let map = sender.map { MapInset(map: map) }
         }
         .preferredColorScheme(.dark)
     }
@@ -86,7 +87,19 @@ struct ContentView: View {
                         Text("Walk slowly. Sweep across the walls and floor.")
                     }
                 } else {
-                    Label("Sending to your Mac", systemImage: "dot.radiowaves.left.and.right")
+                    if let saved = sender.status?.saved { Text(saved) }
+                    Group {
+                        if sender.status == nil {
+                            Label("Sending to your Mac", systemImage: "dot.radiowaves.left.and.right")
+                        } else if let base = sender.status?.base {
+                            Label("Ready to fill in the tripod scan “\(base)”", systemImage: "dot.radiowaves.left.and.right")
+                        } else {
+                            Label("Connected. No tripod scan is loaded on the Mac, so this will be a plain walk-around.",
+                                  systemImage: "dot.radiowaves.left.and.right")
+                        }
+                    }
+                    .font(sender.status?.saved == nil ? .title3 : .callout)
+                    .foregroundStyle(sender.status?.saved == nil ? .primary : .secondary)
                 }
                 Button(sender.walking ? "Finish walk-around" : "Start walk-around", action: sender.askWalk)
                     .buttonStyle(.borderedProminent).tint(sender.walking ? .red : .accentColor).controlSize(.large)
@@ -99,6 +112,27 @@ struct ContentView: View {
                 if let problem = sender.problem { Text(problem).font(.callout).foregroundStyle(.orange) }
                 Button("New code", action: sender.resetCode).font(.callout)
             }
+        }
+    }
+}
+
+/// The Mac's map of the scan, from above, in the top corner. Tap it to see it big, tap again to put it back.
+struct MapInset: View {
+    let map: UIImage
+    @State private var big = false
+
+    var body: some View {
+        GeometryReader { room in
+            // Big is as big as fits above the button, on any size of screen.
+            let side = big ? max(180, min(room.size.width, room.size.height - 170, 560) - 48) : min(180, room.size.height / 3)
+            Image(uiImage: map).resizable().aspectRatio(contentMode: .fit)
+                .frame(width: side, height: side)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.5)))
+                .onTapGesture { withAnimation { big.toggle() } }
+                .accessibilityLabel("Map of the scan so far")
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
     }
 }

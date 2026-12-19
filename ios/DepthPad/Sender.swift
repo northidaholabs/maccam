@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import ImageIO
 import UIKit
 
 /// Waits for a Mac with the right code, then sends it frames.
@@ -11,6 +12,10 @@ final class Sender: ObservableObject {
     @Published private(set) var walking = false
     /// With a tripod scan in use on the Mac: how the filling is going and where its shadows are still open.
     @Published private(set) var shadows: ShadowNote?
+    /// What the Mac is working from and how the last scan ended.
+    @Published private(set) var status: PadStatus?  // nil until the Mac says (an older MacCam never does)
+    /// The Mac's map of the scan so far, while one is on.
+    @Published private(set) var map: UIImage?
 
     private let queue = DispatchQueue(label: "depthpad.sender")
     private var listener: NWListener?
@@ -81,7 +86,7 @@ final class Sender: ObservableObject {
         }
         guard let ask, var frame = try? make() else { return }
         frame.header.ask = ask
-        frame.header.speaks = 2
+        frame.header.speaks = 3
         guard let data = try? Wire.encode(frame) else { return }
         queue.async {
             guard let active = self.active else { return }
@@ -106,7 +111,7 @@ final class Sender: ObservableObject {
                 self.active = connection
                 self.unacknowledged = 0
                 self.inbox = Data()
-                DispatchQueue.main.async { self.walking = false; self.shadows = nil }  // nothing carries over from another Mac
+                DispatchQueue.main.async { self.walking = false; self.shadows = nil; self.status = nil; self.map = nil }  // nothing carries over from another Mac
                 self.show(connected: true)
                 self.readAcks(connection)
             case .failed, .cancelled, .waiting:
@@ -121,7 +126,7 @@ final class Sender: ObservableObject {
     }
 
     private func readAcks(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 64) { [weak self] data, _, done, error in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, error in
             guard let self, self.active === connection else { return }
             self.inbox.append(data ?? Data())
             guard self.read() else { connection.cancel(); self.drop(); return }
@@ -132,15 +137,24 @@ final class Sender: ObservableObject {
     /// Works through what the Mac has sent: one byte per frame it took, and now and then a shadow note.
     /// False if it sent something that makes no sense.
     private func read() -> Bool {
-        var walking: Bool?, note: ShadowNote?
+        var walking: Bool?, note: ShadowNote?, status: PadStatus?, map: UIImage??
         while let first = inbox.first {
-            if first == Wire.note {
+            if first == Wire.note || first == Wire.status || first == Wire.map {
                 guard inbox.count >= 5 else { break }
                 let length = inbox.dropFirst().prefix(4).reduce(0) { $0 << 8 | Int($1) }
-                guard length > 0, length <= Wire.noteLimit else { return false }
+                guard length <= Wire.noteLimit else { return false }
                 guard inbox.count >= 5 + length else { break }
-                guard let read = ShadowNote(body: Data(inbox.dropFirst(5).prefix(length))) else { return false }
-                note = read
+                let body = Data(inbox.dropFirst(5).prefix(length))
+                switch first {
+                case Wire.note:
+                    guard let read = ShadowNote(body: body) else { return false }
+                    note = read
+                case Wire.status:
+                    guard let read = try? JSONDecoder().decode(PadStatus.self, from: body) else { return false }
+                    status = read
+                default:
+                    if body.isEmpty { map = .some(nil) } else if let image = Self.picture(body) { map = .some(image) } else { return false }
+                }
                 inbox = Data(inbox.dropFirst(5 + length))
             } else {
                 guard first == Wire.idle || first == Wire.walking else { return false }
@@ -149,18 +163,29 @@ final class Sender: ObservableObject {
                 inbox = Data(inbox.dropFirst())
             }
         }
-        if walking != nil || note != nil {
+        if walking != nil || note != nil || status != nil || map != nil {
             DispatchQueue.main.async {
                 if let walking { self.walking = walking }
                 if let note { self.shadows = note.state == .off ? nil : note }
+                if let status { self.status = status }
+                if let map { self.map = map }
             }
         }
         return true
     }
 
+    /// A picture from the Mac, refused if it isn't one or claims to be bigger than a map ever is.
+    private static func picture(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let wide = about[kCGImagePropertyPixelWidth] as? Int, let high = about[kCGImagePropertyPixelHeight] as? Int,
+              wide > 0, high > 0, wide <= 2048, high <= 2048 else { return nil }
+        return UIImage(data: data)
+    }
+
     private func drop() { active = nil; unacknowledged = 0; inbox = Data(); show(connected: false) }
     private func show(connected: Bool) {
-        DispatchQueue.main.async { self.connected = connected; if !connected { self.walking = false; self.shadows = nil } }
+        DispatchQueue.main.async { self.connected = connected; if !connected { self.walking = false; self.shadows = nil; self.status = nil; self.map = nil } }
     }
     private func show(_ problem: String?) { DispatchQueue.main.async { self.problem = problem } }
 }

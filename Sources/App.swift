@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
         link.walk.newFolder = { try Camera.newFile("Walk", nil) }
         link.walk.restoreBase()
+        link.onReturn = { [camera, web] in web.stop(); camera.setPaused(true) }
+        link.mayReturn = { [camera] in !camera.isRecording && !camera.isBusy }
+        link.resume()
         link.walk.finished = { [camera] result in
             switch result {
             case .success(let map): camera.lastFile = map; camera.message = nil
@@ -198,7 +201,8 @@ struct ContentView: View {
                 Picker("Camera", selection: Binding(
                     get: { usingMac ? camera.activeID ?? "" : "" },
                     set: { id in
-                        if !usingMac { link.disconnect(); web.stop(); camera.setPaused(false) }
+                        link.disconnect()  // also stops MacCam going back to the iPad by itself
+                        if !usingMac { web.stop(); camera.setPaused(false) }
                         camera.select(id)
                     })) {
                     ForEach(camera.devices, id: \.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }

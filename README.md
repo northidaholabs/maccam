@@ -86,6 +86,11 @@ from its scan. MacCam can show those shadows and have you fill them with the iPa
    shadows are red marks on the camera picture, drawn through whatever is in front of them. Point the iPad at
    them. They turn green on the Mac and vanish on the iPad as they fill, and both screens say what share is done.
 
+Everything you need while walking is on the iPad, so the Mac can sit in another room. Before the walk the iPad
+names the tripod scan it will fill in (or says none is loaded). During it, the Mac's map is in the top corner:
+tap it to see it big. Afterwards it says the scan was saved and how much was filled. Once you have connected
+an iPad, MacCam goes back to it by itself when it reopens or the link drops, until you pick another camera.
+
 MacCam checks the iPad's position against the tripod scan several times a second and corrects it. If the two
 stop agreeing it stops filling and asks you to look around again. It needs walls to find the iPad: a floor
 alone fits anywhere, and a bare rectangular room looks the same turned half way round, so it waits until it

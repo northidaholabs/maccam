@@ -22,7 +22,8 @@ struct DepthFrame {
         var world: Int? = nil
         /// Goes up by one each time the walk-around button on the iPad is pressed.
         var ask: Int? = nil
-        /// What the sender understands of the Mac's answers: 2 means it can take shadow notes as well as the one-byte answers.
+        /// What the sender understands of the Mac's answers: 2 means shadow notes as well as the one-byte answers,
+        /// 3 means status and map messages too.
         var speaks: Int? = nil
     }
 
@@ -42,7 +43,16 @@ enum Wire {
     static let idle: UInt8 = 1, walking: UInt8 = 2
     /// Between those answers the Mac may send a shadow note: this byte, a big-endian UInt32 length, then that many bytes.
     static let note: UInt8 = 3
+    /// Sent the same way to an iPad that speaks 3: what the Mac is working from and how the last scan ended (JSON, `PadStatus`),
+    /// and the Mac's map of the scan so far (a JPEG; empty to clear it).
+    static let status: UInt8 = 4, map: UInt8 = 5
     static let noteLimit = 200_000
+
+    static func framed(_ kind: UInt8, _ body: Data) -> Data {
+        var out = Data([kind])
+        withUnsafeBytes(of: UInt32(body.count).bigEndian) { out.append(contentsOf: $0) }
+        return out + body
+    }
     private static let limits = [4_096, 16_000_000, 8_000_000]
 
     struct Bad: LocalizedError { var errorDescription: String? { "The iPad sent something MacCam couldn't read." } }
@@ -92,6 +102,14 @@ enum Wire {
     }
 }
 
+/// What the person holding the iPad needs to know about the Mac, which may be in another room.
+struct PadStatus: Codable, Equatable {
+    /// The tripod scan walk-around scans will fill in, if one is loaded.
+    var base: String?
+    /// How the last walk-around scan ended, in words, until the next one starts.
+    var saved: String?
+}
+
 /// What the Mac tells the iPad while a walk-around scan is filling in a tripod scan:
 /// how it is going, and where the tripod scan's shadows are still open, in the iPad's own frame.
 struct ShadowNote: Equatable {
@@ -113,9 +131,7 @@ struct ShadowNote: Equatable {
             withUnsafeBytes(of: Int16(max(-32000, min(32000, (v * 100).rounded()))).littleEndian) { raw.append(contentsOf: $0) }
         } }
         guard let body = try? (raw as NSData).compressed(using: .lzfse) as Data else { return nil }
-        var out = Data([Wire.note])
-        withUnsafeBytes(of: UInt32(body.count).bigEndian) { out.append(contentsOf: $0) }
-        return out + body
+        return Wire.framed(Wire.note, body)
     }
 
     /// Reads the bytes after the marker and length. Unpacks into a buffer no bigger than the largest honest note.

@@ -30,14 +30,53 @@ final class Walk: ObservableObject {
     private let queue = DispatchQueue(label: "maccam.walk", qos: .userInitiated)
     private var scene = Scene()  // `queue` only
     private var base: Base?  // lock
-    private var note: (packed: Data, serial: Int)?  // lock
+    private var mail: [UInt8: (packed: Data, serial: Int)] = [:]  // lock: the newest message of each kind for the iPad
+    private var posted = 0  // lock
+    private var status = PadStatus()  // lock
 
-    /// The newest shadow note for the iPad, if there is one it hasn't had (`after` is the serial it last got).
-    func note(after serial: Int) -> (packed: Data, serial: Int)? { lock.withLock { note.flatMap { $0.serial > serial ? $0 : nil } } }
+    /// What the iPad hasn't had yet (`after` is the serial it last got; 0 for a new connection), given what it `speaks`.
+    func mail(after serial: Int, speaks: Int) -> (packed: [Data], serial: Int)? {
+        lock.withLock {
+            let due = mail.filter { $0.value.serial > serial && speaks >= ($0.key == Wire.note ? 2 : 3) }
+            guard !due.isEmpty else { return nil }
+            return (due.sorted { $0.value.serial < $1.value.serial }.map(\.value.packed), posted)
+        }
+    }
+
+    private func post(_ kind: UInt8, _ packed: Data) { lock.withLock { put(kind, packed) } }
+
+    /// With the lock held.
+    private func put(_ kind: UInt8, _ packed: Data) {
+        guard packed.count <= Wire.noteLimit else { return }
+        posted += 1
+        mail[kind] = (packed, posted)
+    }
 
     private func tell(_ shadows: ShadowNote) {
-        guard let packed = shadows.packed() else { return }
-        lock.withLock { note = (packed, (note?.serial ?? 0) + 1) }
+        if let packed = shadows.packed() { post(Wire.note, packed) }
+    }
+
+    private func say(_ change: (inout PadStatus) -> Void) {
+        lock.withLock {  // posted under the same lock, so a later change can't be overtaken by an earlier one
+            let before = status
+            change(&status)
+            if status.saved != before.saved { savedAt = Date() }
+            if let body = try? JSONEncoder().encode(status) { put(Wire.status, Wire.framed(Wire.status, body)) }
+        }
+    }
+    private var savedAt = Date.distantPast  // lock
+
+    private func show(_ map: CGImage?) {
+        var png = Data()
+        if let map {
+            let data = NSMutableData()
+            // A JPEG: a busy map as a PNG can be bigger than a message may be.
+            guard let file = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return }
+            CGImageDestinationAddImage(file, map, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+            guard CGImageDestinationFinalize(file) else { return }
+            png = data as Data
+        }
+        post(Wire.map, Wire.framed(Wire.map, png))
     }
 
     /// Work from a tripod scan (a PLY in the scanner's own frame), or from none. Takes effect at the next walk-around.
@@ -45,6 +84,7 @@ final class Walk: ObservableObject {
         guard let url else {
             lock.withLock { base = nil }
             baseName = nil
+            say { $0.base = nil }
             UserDefaults.standard.removeObject(forKey: Self.remembered)
             return
         }
@@ -72,7 +112,7 @@ final class Walk: ObservableObject {
         useBase(URL(fileURLWithPath: path)) { _ in UserDefaults.standard.removeObject(forKey: Self.remembered) }
     }
 
-    func useBase(_ base: Base) { lock.withLock { self.base = base }; baseName = base.name }
+    func useBase(_ base: Base) { lock.withLock { self.base = base }; baseName = base.name; say { $0.base = base.name } }
 
     var isRunning: Bool { lock.withLock { running != 0 } }
     /// What the iPad is told after each frame, so its own screen can show whether a scan is on.
@@ -89,6 +129,7 @@ final class Walk: ObservableObject {
         }
         guard let run else { return }
         let base = lock.withLock { self.base }
+        say { $0.saved = nil }
         queue.async { self.scene = Scene(run: run, folder: Result { try self.newFolder() }, base: base) }
         DispatchQueue.main.async {
             self.start = Date(); self.points = 0; self.map = nil
@@ -104,7 +145,12 @@ final class Walk: ObservableObject {
             let scene = self.scene
             self.scene = Scene()
             if scene.fills { self.tell(ShadowNote(state: .off)) }  // clears the iPad's screen
+            self.show(nil)
             let result = Result { try scene.save() }
+            switch result {
+            case .success: self.say { $0.saved = scene.ending }
+            case .failure(let error): self.say { $0.saved = error.localizedDescription }
+            }
             DispatchQueue.main.async {
                 // Unless another scan was started while this one was being saved.
                 if !self.isRunning { self.start = nil; self.map = nil; self.hint = nil; self.filled = nil }
@@ -115,7 +161,11 @@ final class Walk: ObservableObject {
     }
 
     /// A new connection: don't mistake the iPad's old button presses for a new one.
-    func forget() { lock.withLock { lastAsk = nil } }
+    func forget() {
+        lock.withLock { lastAsk = nil }
+        // How the last scan ended is news for a couple of minutes, not for whoever connects this afternoon.
+        if lock.withLock({ status.saved != nil && Date().timeIntervalSince(savedAt) > 120 }) { say { $0.saved = nil } }
+    }
 
     /// Call for every frame that arrives. Frames that come while the last is still being added are skipped.
     func offer(_ shot: DepthShot) {
@@ -136,6 +186,7 @@ final class Walk: ObservableObject {
             guard self.scene.run == run else { return }
             let news = self.scene.add(shot)
             if let shadows = news.shadows { self.tell(shadows) }
+            if let map = news.map, !news.stop { self.show(map) }
             if news.stop { self.finish() }
             DispatchQueue.main.async {
                 guard self.start != nil, !news.stop else { return }
@@ -176,6 +227,13 @@ private struct Scene {
     private var filling: Filling?
     private var told = Date.distantPast
     var fills: Bool { filling != nil }
+    /// What to tell the person once the scan is saved.
+    var ending: String {
+        guard let filling else { return "Saved on the Mac." }
+        guard filling.matrix != nil else { return "Saved, but the Mac never found where you were in the tripod scan, so no shadows were filled." }
+        guard let share = filling.progress else { return "Saved on the Mac." }
+        return "Saved on the Mac. \(Int((share * 100).rounded(.down)))% of the shadows are filled."
+    }
 
     init(run: Int = 0, folder: Result<URL, Error> = .failure(Walk.Empty()), base: Base? = nil) {
         self.run = run

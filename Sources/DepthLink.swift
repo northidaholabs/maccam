@@ -148,7 +148,14 @@ final class DepthLink: ObservableObject {
     private var browser: NWBrowser?
     private var connection: NWConnection?  // main thread
     private var attempt = 0  // main thread
-    private var noteSent = 0  // `queue`: the last shadow note this connection was sent
+    private var noteSent = 0  // `queue`: the last message for the iPad this connection was sent
+    /// The iPad to stay connected to, so nobody has to come back to the Mac when the link drops or MacCam reopens.
+    private var kept: (name: String, code: String)?  // main thread
+    /// Called when MacCam connects to the kept iPad by itself, so the app can turn to it.
+    var onReturn: () -> Void = {}
+    /// Asked first: false while the Mac is doing something that shouldn't be cut off, like recording.
+    var mayReturn: () -> Bool = { true }
+    private var failures = 0  // main thread: tries in a row that didn't get a picture
 
     static func name(_ pad: NWBrowser.Result) -> String {
         if case .service(let name, _, _, _) = pad.endpoint { return name }
@@ -162,6 +169,7 @@ final class DepthLink: ObservableObject {
         let browser = NWBrowser(for: .bonjour(type: Wire.service, domain: nil), using: parameters)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             self?.pads = results.sorted { Self.name($0) < Self.name($1) }
+            self?.rejoin()
         }
         browser.stateUpdateHandler = { [weak self] state in
             switch state {
@@ -173,10 +181,48 @@ final class DepthLink: ObservableObject {
         self.browser = browser
     }
 
-    func stopSearching() { browser?.cancel(); browser = nil; pads = [] }
+    func stopSearching() {
+        guard kept == nil else { return }  // still watching for the kept iPad to come back
+        browser?.cancel(); browser = nil; pads = []
+    }
 
+    /// At launch: go back to the iPad that was in use when MacCam last closed.
+    func resume() {
+        let saved = UserDefaults.standard
+        guard saved.bool(forKey: "padKeep"), let name = saved.string(forKey: "padName"),
+              let code = saved.string(forKey: "padKeepCode").map(Pairing.clean), code.count == Pairing.length else { return }
+        kept = (name, code)
+        search()
+    }
+
+    /// Connects to the kept iPad if it is there and nothing is connected.
+    private func rejoin() {
+        guard let kept, connection == nil, state != .connecting, state != .live,
+              let pad = pads.first(where: { Self.name($0) == kept.name }) else { return }
+        guard mayReturn() else {  // busy now: look again shortly
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.rejoin() }
+            return
+        }
+        onReturn()
+        join(pad.endpoint, code: kept.code)
+    }
+
+
+    /// The person chose this iPad. MacCam keeps to it from now on, until they choose another camera.
     func connect(_ endpoint: NWEndpoint, code: String) {
-        disconnect()
+        if case .service(let name, _, _, _) = endpoint {
+            kept = (name, code)
+            UserDefaults.standard.set(name, forKey: "padName")
+            UserDefaults.standard.set(true, forKey: "padKeep")
+            UserDefaults.standard.set(code, forKey: "padKeepCode")
+            failures = 0
+            search()
+        }
+        join(endpoint, code: code)
+    }
+
+    private func join(_ endpoint: NWEndpoint, code: String) {
+        close()
         state = .connecting
         let attempt = self.attempt
         queue.async {  // making the key takes a moment, so it stays off the main thread
@@ -197,8 +243,8 @@ final class DepthLink: ObservableObject {
         connection.stateUpdateHandler = { [weak self, weak connection] change in
             guard let self, let connection else { return }
             switch change {
-            case .ready: if !reading { reading = true; self.receive(connection) }
-            case .waiting(.tls), .failed(.tls): self.fail(connection, "The iPad didn't accept that code.")
+            case .ready: if !reading { reading = true; self.noteSent = 0; self.receive(connection) }
+            case .waiting(.tls), .failed(.tls): self.fail(connection, "The iPad didn't accept that code.", wrongCode: true)
             case .failed: self.fail(connection, "Lost the connection to the iPad.")
             default: break
             }
@@ -210,7 +256,15 @@ final class DepthLink: ObservableObject {
         }
     }
 
+    /// The person chose another camera: let the iPad go, and stop going back to it.
     func disconnect() {
+        kept = nil
+        UserDefaults.standard.set(false, forKey: "padKeep")
+        close()
+        if !choosing { stopSearching() }
+    }
+
+    private func close() {
         attempt += 1
         connection?.cancel()
         connection = nil
@@ -219,7 +273,7 @@ final class DepthLink: ObservableObject {
         walk.finish()
     }
 
-    private func fail(_ connection: NWConnection, _ reason: String) {
+    private func fail(_ connection: NWConnection, _ reason: String, wrongCode: Bool = false) {
         connection.cancel()
         DispatchQueue.main.async {
             guard self.connection === connection else { return }
@@ -227,6 +281,16 @@ final class DepthLink: ObservableObject {
             self.shot = nil
             self.state = .failed(reason)
             self.walk.finish()  // keep what was scanned before the link dropped
+            if wrongCode {
+                self.kept = nil  // the iPad has a new code, so someone has to type it in
+                UserDefaults.standard.set(false, forKey: "padKeep")
+                if !self.choosing { self.stopSearching() }
+            } else if self.kept != nil {
+                // Try again, sooner at first and then once a minute, for as long as the iPad is on the network.
+                self.failures += 1
+                let wait = min(3 * pow(2, Double(self.failures - 1)), 60)
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.rejoin() }
+            }
         }
     }
 
@@ -238,14 +302,15 @@ final class DepthLink: ObservableObject {
                 let shot = try DepthShot(Wire.decode(body, lengths: lengths))
                 self?.walk.offer(shot)
                 connection.send(content: self?.walk.ack ?? Data([Wire.idle]), completion: .contentProcessed { _ in })
-                if let self, (shot.frame.header.speaks ?? 1) >= 2, let note = self.walk.note(after: self.noteSent) {
-                    self.noteSent = note.serial
-                    connection.send(content: note.packed, completion: .contentProcessed { _ in })
+                if let self, let mail = self.walk.mail(after: self.noteSent, speaks: shot.frame.header.speaks ?? 1) {
+                    self.noteSent = mail.serial
+                    for packed in mail.packed { connection.send(content: packed, completion: .contentProcessed { _ in }) }
                 }
                 DispatchQueue.main.async {
                     guard let self, self.connection === connection else { return }
                     self.shot = shot
                     self.state = .live
+                    self.failures = 0
                 }
                 self?.receive(connection)
             }
