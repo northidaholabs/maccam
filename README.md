@@ -97,6 +97,14 @@ scanner saw clear through. When they stop holding it fills nothing and asks you 
 on once they hold again. It needs walls to find the iPad: a floor alone fits anywhere. In a room that looks the
 same turned round, it tries each likely turn in three dimensions and waits until only one fits.
 
+Not every shadow is worth a look. MacCam works out where the room's walls run from the tripod scan (flat
+upright surfaces that reach the ceiling, with doorways cut out), and a shadow that lies on a wall or just
+behind one is set aside as probably wall: dull amber on the map, not marked red on the iPad, and not counted
+in the percent. Furniture hides the foot of a wall, but the same wall is usually in plain view above it. In
+one office this set aside 939 of 11,212 shadow cubes; of those a second tripod scan could judge, 13 of 405
+turned out to be open space. It is a guess from the shape of the room, kept apart from what was measured,
+and a scan with no ceiling claims no walls.
+
 How far to trust it: in one office, a second tripod scan from another spot was used to judge the cubes a walk
 had filled. It agreed with 81% of those it could see and disagreed with 4%. Nearly all the disagreements were
 cubes the iPad called solid that the scanner saw through, a good share of them the tripod itself, which had

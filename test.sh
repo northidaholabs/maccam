@@ -4,5 +4,5 @@ set -euo pipefail
 cd "${0:A:h}"
 mkdir -p build
 xcrun swiftc -O -swift-version 5 -target "$(uname -m)-apple-macosx14.0" \
-  Shared/SimRoom.swift Sources/Shadow.swift Sources/Fit.swift Sources/Ply.swift Sources/Base.swift Shared/Wire.swift Tests/main.swift -o build/check
+  Shared/SimRoom.swift Sources/Shadow.swift Sources/Walls.swift Sources/Fit.swift Sources/Ply.swift Sources/Base.swift Shared/Wire.swift Tests/main.swift -o build/check
 build/check

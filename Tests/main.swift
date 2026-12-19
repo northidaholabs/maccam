@@ -243,5 +243,55 @@ do {  // a walk that only ever looks at the floor must not claim to know where i
     expect(filling.matrix == nil && filling.grid.filled == 0, "looking only at the floor finds no place and fills nothing")
 }
 
+print("Walls")
+do {
+    let back = toStation.inverse
+    /// How far inside the made-up room a place is from its nearest wall (negative: outside the room).
+    func inside(_ p: SIMD3<Float>) -> Float {
+        let q = Fit.move(back, p)
+        return min(q.x - SimRoom.low.x, SimRoom.high.x - q.x, q.y - SimRoom.low.y, SimRoom.high.y - q.y)
+    }
+    let walls = tripod.walls
+    expect(walls.walls.count == 4, "finds the room's four walls and nothing else (\(walls.walls.count))")
+    expect(abs(walls.floor - (SimRoom.low.z - station.z)) < 0.04 && abs(walls.ceiling - (SimRoom.high.z - station.z)) < 0.04, "finds the floor and ceiling")
+    // The foot of the wall behind the desk was never seen, and is covered all the same; the middle of the room is not.
+    expect(walls.covers(Fit.move(toStation, SIMD3(-2, 1.2, -0.9))), "the wall hidden behind the desk counts as wall")
+    expect(!walls.covers(Fit.move(toStation, SIMD3(0, 0, 0))) && !walls.covers(Fit.move(toStation, SIMD3(-1.7, 1.2, -0.9))), "open floor and the space under the desk do not")
+    let grid = tripod.grid
+    let aside = grid.shadow.indices.filter { grid.shadow[$0] == ShadowGrid.wall }
+    expect(grid.walls == aside.count && grid.walls > 0, "some shadows are set aside as probably wall (\(grid.walls), leaving \(grid.total))")
+    expect(aside.allSatisfy { inside(grid.center($0)) < 0.13 }, "all of them are on a wall or behind one")
+    let left = grid.shadow.indices.filter { grid.shadow[$0] == ShadowGrid.open }
+    expect(left.count == grid.total && !left.contains { inside(grid.center($0)) < -0.1 }, "none left to fill is behind a wall")
+
+    // A doorway in one wall, with a hallway wall 1.5 m beyond it: the opening is cut out, the wall beside it kept.
+    let door = roomScan.map { p -> SIMD3<Float> in
+        guard abs(p.x - SimRoom.high.x) < 0.001, p.y > -0.6, p.y < 0.3, p.z < 0.9 else { return p }
+        return station + (p - station) * ((SimRoom.high.x + 1.5 - station.x) / (p.x - station.x))
+    }.map { Fit.move(toStation, $0) }
+    let opened = Walls(points: door, thin: Fit.thin(door, 0.02), reach: 12)
+    expect(!opened.covers(Fit.move(toStation, SIMD3(2, -0.15, 0))) && !opened.covers(Fit.move(toStation, SIMD3(2.2, -0.15, 0))), "a doorway is not wall, nor is the space beyond it")
+    expect(opened.covers(Fit.move(toStation, SIMD3(2, -1.6, 0))) && opened.covers(Fit.move(toStation, SIMD3(2, 1.2, 0))), "the wall either side of the doorway still is")
+
+    // A screen 2 m high standing in the room is not a wall, though the floor and ceiling cross its line: the
+    // space behind it can be walked round to and filled.
+    var screened = roomScan
+    for iy in 0..<220 { for iz in 0..<200 { screened.append(SIMD3(0, -1 + Float(iy) * 0.01, SimRoom.low.z + Float(iz) * 0.01)) } }
+    let withScreen = screened.map { Fit.move(toStation, $0) }
+    let partial = Walls(points: withScreen, thin: Fit.thin(withScreen, 0.02), reach: 12)
+    expect(!partial.covers(Fit.move(toStation, SIMD3(0, 0, -0.5))) && !partial.covers(Fit.move(toStation, SIMD3(-0.1, 0, -0.5))), "a screen that stops short of the ceiling is not a wall")
+    expect(partial.walls.count == 4, "and the real walls are still found (\(partial.walls.count))")
+
+    // Seen anyway, a set-aside cube is counted apart and never as filled.
+    var seenGrid = grid
+    let before = (seenGrid.filled, seenGrid.total)
+    if let i = aside.first { seenGrid.see(from: .zero, to: grid.center(i)) }
+    expect(seenGrid.wallsSeen == 1 && seenGrid.total == before.1 && seenGrid.shadow.filter { $0 == ShadowGrid.wall }.count == grid.walls - 1, "a probably-wall cube the iPad sees is counted apart")
+
+    // Outdoors there is no ceiling: no walls are claimed.
+    let field = (0..<40000).map { i -> SIMD3<Float> in SIMD3(Float(i % 200) * 0.05 - 5, Float(i / 200) * 0.05 - 5, -1.5 + Float(i % 7) * 0.001) }
+    expect(Walls(points: field, thin: field, reach: 12).walls.isEmpty, "a scan with no ceiling claims no walls")
+}
+
 print(failures == 0 ? "all checks passed" : "\(failures) checks FAILED")
 exit(failures == 0 ? 0 : 1)

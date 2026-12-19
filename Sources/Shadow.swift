@@ -12,6 +12,9 @@ struct ShadowGrid {
     /// `cleared` is a cube the handheld scanner has since seen through.
     static let unknown: UInt8 = 0, empty: UInt8 = 1, surface: UInt8 = 2, cleared: UInt8 = 3
     static let none: UInt8 = 0, open: UInt8 = 1, filled: UInt8 = 2
+    /// A shadow that is probably wall (see `Walls`), and one of those the handheld scanner has since seen.
+    /// Neither counts toward `total` or `filled`: nobody is sent to look at them.
+    static let wall: UInt8 = 3, wallSeen: UInt8 = 4
     /// The grid is kept to about this many cubes, by gridding less far from the scanner if it must.
     static let most = 24_000_000
 
@@ -25,6 +28,8 @@ struct ShadowGrid {
     private(set) var shadow: [UInt8]
     private(set) var total = 0
     private(set) var filled = 0
+    private(set) var walls = 0
+    private(set) var wallsSeen = 0
 
     /// `points` are in the scan's own frame (meters), seen from `station`. Only what lies within `reach`
     /// of the station is gridded, so an outdoor scan doesn't ask for a grid the size of a field.
@@ -148,6 +153,14 @@ struct ShadowGrid {
 
     private mutating func fill(_ i: Int) {
         if shadow[i] == Self.open { shadow[i] = Self.filled; filled += 1 }
+        if shadow[i] == Self.wall { shadow[i] = Self.wallSeen; wallsSeen += 1 }
+    }
+
+    /// Sets aside the open shadows that `probably` says are wall. For before any filling.
+    mutating func setAside(_ probably: (SIMD3<Float>) -> Bool) {
+        for i in shadow.indices where shadow[i] == Self.open && probably(center(i)) {
+            shadow[i] = Self.wall; total -= 1; walls += 1
+        }
     }
 
     /// The share of the shadows filled so far, 0...1.

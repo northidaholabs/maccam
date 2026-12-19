@@ -14,6 +14,8 @@ final class Base {
     let wide: Fit.Index
     /// What the scan saw and didn't, before any filling.
     let grid: ShadowGrid
+    /// The room's walls, as far as they can be told from the scan. Shadows on them are set aside in `grid`.
+    let walls: Walls
     /// Heights of the floor and ceiling, near enough: 1% and 97% of the way up through the points.
     let floor: Float, ceiling: Float
 
@@ -28,8 +30,12 @@ final class Base {
         thin = Fit.thin(points, 0.03)
         index = Fit.Index(thin)
         wide = Fit.Index(Fit.thin(thin, 0.06), size: 0.15)
-        let grid = ShadowGrid(points: Fit.thin(points, 0.02))
+        let fine = Fit.thin(points, 0.02)
+        var grid = ShadowGrid(points: fine)
+        let walls = Walls(points: points, thin: fine, reach: grid.reach)
+        grid.setAside(walls.covers)
         self.grid = grid
+        self.walls = walls
         let heights = thin.filter { simd_length($0) < grid.reach }.map(\.z).sorted()
         floor = heights.isEmpty ? 0 : heights[heights.count / 100]
         ceiling = heights.isEmpty ? 0 : heights[heights.count * 97 / 100]
@@ -282,11 +288,13 @@ struct Filling {
             "caution": "one fit for the whole walk, the last one. The fit moved by tracking_corrected_m between first being found and the end, so points from early in the walk can be off by about that much.",
             "note": "walk-around scan fitted to the tripod scan \(base.name) by a turn about the vertical and a shift (no tilt, no scale)",
             "report": ["base": base.name, "shadow_cubes": grid.total, "filled": grid.filled,
-                       "share_filled": (Double(grid.share) * 1000).rounded() / 1000, "cube_m": 0.05],
+                       "share_filled": (Double(grid.share) * 1000).rounded() / 1000, "cube_m": 0.05,
+                       "set_aside_as_probably_wall": grid.walls, "of_those_seen_anyway": grid.wallsSeen,
+                       "walls_found": base.walls.walls.count],
         ]
     }
 
-    /// The base from above with its shadows: red still open, green filled. `path` and `here` are in the iPad's frame.
+    /// The base from above with its shadows: red still open, green filled, dull amber probably wall. `path` and `here` are in the iPad's frame.
     func picture(size: Int, path: [SIMD3<Float>], here: SIMD3<Float>, facing: SIMD3<Float>) -> CGImage? {
         // As much as the shadow grid covers, which leaves out anything far off seen through a window.
         let low = SIMD2(grid.low.x, grid.low.y), high = low + SIMD2(Float(grid.nx), Float(grid.ny)) * grid.cell
@@ -307,12 +315,15 @@ struct Filling {
             pixels[i * 4] = grey; pixels[i * 4 + 1] = grey; pixels[i * 4 + 2] = grey
         }
         let dot = max(1, Int((scale * grid.cell).rounded(.up)))
-        for pass in [ShadowGrid.filled, ShadowGrid.open] {  // open drawn last, so it shows wherever any is left
+        let colours: [UInt8: (UInt8, UInt8, UInt8)] = [ShadowGrid.wall: (150, 110, 40), ShadowGrid.wallSeen: (60, 190, 90),
+                                                       ShadowGrid.filled: (60, 190, 90), ShadowGrid.open: (230, 60, 60)]
+        for pass in [ShadowGrid.wall, ShadowGrid.wallSeen, ShadowGrid.filled, ShadowGrid.open] {  // open drawn last, so it shows wherever any is left
+            let colour = colours[pass]!
             for i in grid.shadow.indices where grid.shadow[i] == pass {
                 guard let at = spot(grid.center(i) + SIMD3(-grid.cell / 2, grid.cell / 2, 0)) else { continue }  // its top corner in the picture
                 for y in at.y..<min(at.y + dot, size) { for x in at.x..<min(at.x + dot, size) {
                     let j = (y * size + x) * 4
-                    pixels[j] = pass == ShadowGrid.open ? 230 : 60; pixels[j + 1] = pass == ShadowGrid.open ? 60 : 190; pixels[j + 2] = pass == ShadowGrid.open ? 60 : 90
+                    pixels[j] = colour.0; pixels[j + 1] = colour.1; pixels[j + 2] = colour.2
                 } }
             }
         }
