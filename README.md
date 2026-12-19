@@ -72,7 +72,7 @@ The link is encrypted with a key made from the pairing code.
 | Mac camera: video with sound | Works |
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
-| Walk-around scan | Works in the iOS simulator: every point within 2 mm of the made-up room's walls. Not yet tried on a real iPad |
+| Walk-around scan | Works in the iOS simulator (every point within 2 mm of the made-up room's walls) and on an iPad Pro: a 14 m walk around a room gave a level floor and ceiling (0.3° off) and square walls, each about 2 cm thick in the scan. Sizes not yet checked against a tape |
 | DepthPad on a real iPad | Works on an iPad Pro over Wi-Fi: live depth, click to measure, saved capture. Accuracy not yet checked against a tape |
 
 DepthPad in the simulator sends a made-up camera circling an empty room 4 m wide, 2.5 m high and 5 m long,
