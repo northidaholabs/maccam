@@ -97,6 +97,12 @@ scanner saw clear through. When they stop holding it fills nothing and asks you 
 on once they hold again. It needs walls to find the iPad: a floor alone fits anywhere. In a room that looks the
 same turned round, it tries each likely turn in three dimensions and waits until only one fits.
 
+How far to trust it: in one office, a second tripod scan from another spot was used to judge the cubes a walk
+had filled. It agreed with 81% of those it could see and disagreed with 4%. Nearly all the disagreements were
+cubes the iPad called solid that the scanner saw through, a good share of them the tripod itself, which had
+moved. Only 8 of 4,679 were cubes called empty that turned out solid. The other 15% touch a surface, where a
+5 cm cube is part solid and part empty.
+
 The saved folder gains `fit.json`: the 4×4 matrix that takes `points.ply` into the tripod scan's frame (a turn
 about the vertical and a shift), how many shadow cubes there were and how many were filled. Shadows are counted
 in 5 cm cubes, out to 12 m from the scanner.
@@ -114,7 +120,7 @@ The link is encrypted with a key made from the pairing code.
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
 | Walk-around scan | Works in the iOS simulator (every point within 2 mm of the made-up room's walls) and on an iPad Pro: a 14 m walk around a room gave a level floor and ceiling (0.3° off) and square walls, each about 2 cm thick in the scan. Sizes not yet checked against a tape |
-| Filling in a tripod scan | Works in the iOS simulator and on an iPad Pro against a Trimble X9 scan of an office. Replaying three recorded walks of 1 to 2 minutes: the iPad found in 14 to 43 s, its place kept for 70 to 88% of the walk, 38 to 66% of the shadows filled. Not yet checked: how many of those cubes are filled correctly |
+| Filling in a tripod scan | Works in the iOS simulator and on an iPad Pro against a Trimble X9 scan of an office. A walk of just under 3 minutes filled 67% of the scan's shadows, with the iPad found after about 17 s and its place kept for about 88% of the walk. Checked against a second X9 scan from 2.4 m away: of the filled cubes it could see, 81% agree, 15% sit at the edge of a surface and could be either, 4% disagree. It could not see 37% of them |
 | DepthPad on a real iPad | Works on an iPad Pro over Wi-Fi: live depth, click to measure, saved capture. Accuracy not yet checked against a tape |
 
 DepthPad in the simulator sends a made-up camera circling a room 4 m wide, 2.5 m high and 5 m long with a
