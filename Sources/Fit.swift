@@ -18,6 +18,8 @@ enum Fit {
         var runnerUpScore: Float
         /// How many 5 cm plan cells of the walk hold something tall: how much wall there was to go on.
         var walls: Int
+        /// The next best turns, each well away from the winner and from each other, in case the winner is a look-alike.
+        var rivals: [simd_float4x4] = []
     }
 
     static func turnAboutUp(_ degrees: Float) -> simd_float4x4 {
@@ -144,10 +146,20 @@ enum Fit {
         guard scores[best] > 0 else { return nil }
         // The runner-up is the best turn at least 20 degrees from the winner.
         let second = scores.indices.filter { min(abs($0 - best), 360 - abs($0 - best)) >= 20 }.max { scores[$0] < scores[$1] }!
-        var matrix = turnAboutUp(Float(best))
-        let placed = SIMD2(shifts[best].x, shifts[best].y) - simd_make_float2(move(matrix, SIMD3(middle.x, middle.y, 0)))
-        matrix.columns.3 = SIMD4(placed.x, placed.y, 0, 1)
-        return Found(matrix: matrix, turn: best, runnerUp: second, runnerUpScore: scores[second] / scores[best], walls: walls)
+        func fit(_ turn: Int) -> simd_float4x4 {
+            var matrix = turnAboutUp(Float(turn))
+            let placed = SIMD2(shifts[turn].x, shifts[turn].y) - simd_make_float2(move(matrix, SIMD3(middle.x, middle.y, 0)))
+            matrix.columns.3 = SIMD4(placed.x, placed.y, 0, 1)
+            return matrix
+        }
+        var taken = [best], rivals: [simd_float4x4] = []
+        while rivals.count < 3 {
+            let free = scores.indices.filter { turn in taken.allSatisfy { min(abs(turn - $0), 360 - abs(turn - $0)) >= 20 } }
+            guard let next = free.max(by: { scores[$0] < scores[$1] }), scores[next] > scores[best] * 0.5 else { break }
+            taken.append(next)
+            rivals.append(fit(next))
+        }
+        return Found(matrix: fit(best), turn: best, runnerUp: second, runnerUpScore: scores[second] / scores[best], walls: walls, rivals: rivals)
     }
 
     /// The tripod scan's points, kept so the nearest one to any place can be found quickly.

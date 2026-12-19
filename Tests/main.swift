@@ -164,13 +164,13 @@ func stroll(_ filling: inout Filling, frames: Range<Int>, pad: simd_float4x4, ea
     func up(_ p: SIMD3<Float>) -> SIMD3<Float> { let q = Fit.move(pad, p); return SIMD3(q.x, q.z, -q.y) }  // to the iPad's y-up frame
     for i in frames {
         let turn = Float(i) * 0.05, eye = SIMD3(0.6 * cos(turn), 0.6 * sin(turn), 0.2)
-        filling.add(glimpse(eye: eye, yaw: Float(i) * 0.13, pitch: 0.5 * sin(Float(i) * 0.21)).map(up), from: up(eye))
+        filling.add(glimpse(eye: eye, yaw: Float(i) * 0.13, pitch: 0.5 * sin(Float(i) * 0.21)).map(up), from: up(eye), at: Double(i) * 0.1)
         each(i, filling)
     }
 }
 let roomCorners = [SIMD3<Float>(-2, -2.5, -1.2), SIMD3(2, 2.5, 1.3), SIMD3(2, -2.5, 0), SIMD3(-2, 2.5, 0)]
 func off(_ filling: Filling, _ pad: simd_float4x4) -> Float {
-    guard let m = filling.matrix else { return .infinity }
+    guard let m = filling.matrix else { return 99 }
     let want = toStation * pad.inverse
     return roomCorners.map { simd_distance(Fit.move(m, Fit.move(pad, $0)), Fit.move(want, Fit.move(pad, $0))) }.max()!
 }
@@ -212,12 +212,33 @@ do {
     expect(foundAt != nil && off(filling, jumped) < 0.03, "and it finds its place again (frame \(foundAt.map(String.init) ?? "never"), \(Int(off(filling, jumped) * 1000)) mm)")
     expect(filling.report?["matrix"] != nil, "the fit is there to save")
 }
+// Jumps of other sizes and kinds. Whatever happens, shadows must not fill while the fit is wrong,
+// and it must end either right or knowing it is lost.
+func afterJump(_ name: String, to jumped: simd_float4x4) {
+    var filling = Filling(base: tripod)
+    stroll(&filling, frames: 0..<120, pad: pad)
+    var wrong = 0, before = filling.grid.filled
+    stroll(&filling, frames: 120..<300, pad: jumped) { _, now in
+        if off(now, jumped) > 0.08 { wrong += now.grid.filled - before }
+        before = now.grid.filled
+    }
+    let end = off(filling, jumped)
+    expect(wrong <= 5, "\(name): nothing fills while the fit is wrong (\(wrong) cubes)")
+    expect(filling.lost || end < 0.03, "\(name): it ends right or knowing it is lost (\(filling.lost ? "lost" : "\(Int(end * 1000)) mm off"))")
+}
+var quarter = pad; quarter.columns.3.x += 0.25
+afterJump("a 25 cm jump", to: quarter)
+var more = pad; more.columns.3.y += 0.40
+afterJump("a 40 cm jump", to: more)
+afterJump("a quarter turn about the middle of the room", to: pad * Fit.turnAboutUp(90))
+afterJump("a half turn about the middle of the room", to: pad * Fit.turnAboutUp(180))
+
 do {  // a walk that only ever looks at the floor must not claim to know where it is
     var filling = Filling(base: tripod)
     func up(_ p: SIMD3<Float>) -> SIMD3<Float> { let q = Fit.move(pad, p); return SIMD3(q.x, q.z, -q.y) }
     for i in 0..<60 {
         let eye = SIMD3<Float>(-0.5 + Float(i) * 0.02, -1 + Float(i) * 0.02, 0.2)
-        filling.add(glimpse(eye: eye, yaw: Float(i) * 0.1, pitch: -1.35).map(up), from: up(eye))
+        filling.add(glimpse(eye: eye, yaw: Float(i) * 0.1, pitch: -1.35).map(up), from: up(eye), at: Double(i) * 0.1)
     }
     expect(filling.matrix == nil && filling.grid.filled == 0, "looking only at the floor finds no place and fills nothing")
 }

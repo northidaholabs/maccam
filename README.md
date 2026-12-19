@@ -91,10 +91,11 @@ names the tripod scan it will fill in (or says none is loaded). During it, the M
 tap the corner to swap them. Afterwards it says the scan was saved and how much was filled. Once you have connected
 an iPad, MacCam goes back to it by itself when it reopens or the link drops, until you pick another camera.
 
-MacCam checks the iPad's position against the tripod scan several times a second and corrects it. If the two
-stop agreeing it stops filling and asks you to look around again. It needs walls to find the iPad: a floor
-alone fits anywhere, and a bare rectangular room looks the same turned half way round, so it waits until it
-has seen something that settles it.
+MacCam checks the iPad's position against the tripod scan several times a second and corrects it. Two things
+tell it the fit is right: wall readings land on the tripod scan's walls, and nothing solid turns up in space the
+scanner saw clear through. When they stop holding it fills nothing and asks you to look around, and it carries
+on once they hold again. It needs walls to find the iPad: a floor alone fits anywhere. In a room that looks the
+same turned round, it tries each likely turn in three dimensions and waits until only one fits.
 
 The saved folder gains `fit.json`: the 4×4 matrix that takes `points.ply` into the tripod scan's frame (a turn
 about the vertical and a shift), how many shadow cubes there were and how many were filled. Shadows are counted
@@ -113,7 +114,7 @@ The link is encrypted with a key made from the pairing code.
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
 | Walk-around scan | Works in the iOS simulator (every point within 2 mm of the made-up room's walls) and on an iPad Pro: a 14 m walk around a room gave a level floor and ceiling (0.3° off) and square walls, each about 2 cm thick in the scan. Sizes not yet checked against a tape |
-| Filling in a tripod scan | Works in the iOS simulator: the iPad found within 1 cm, shadows filling on both screens. The fit agrees with a Trimble X9 scan of a real office. The red marks on a real iPad have not been tried yet |
+| Filling in a tripod scan | Works in the iOS simulator and on an iPad Pro against a Trimble X9 scan of an office. Replaying three recorded walks of 1 to 2 minutes: the iPad found in 14 to 43 s, its place kept for 70 to 88% of the walk, 38 to 66% of the shadows filled. Not yet checked: how many of those cubes are filled correctly |
 | DepthPad on a real iPad | Works on an iPad Pro over Wi-Fi: live depth, click to measure, saved capture. Accuracy not yet checked against a tape |
 
 DepthPad in the simulator sends a made-up camera circling a room 4 m wide, 2.5 m high and 5 m long with a

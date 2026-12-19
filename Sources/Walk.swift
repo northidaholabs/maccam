@@ -279,7 +279,7 @@ private struct Scene {
             keep(shot, lens)
             low = simd_min(low, here); high = simd_max(high, here)
             let seen = place(shot, lens, colors)
-            filling?.add(seen, from: here)
+            filling?.add(seen, from: here, at: path[path.count - 1].seconds)
             news.points = xyz.count / 3
         }
         if let filling {
