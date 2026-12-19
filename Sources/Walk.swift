@@ -39,7 +39,7 @@ final class Walk: ObservableObject {
             return runs
         }
         guard let run else { return }
-        queue.async { self.scene = Scene(run: run) }
+        queue.async { self.scene = Scene(run: run, folder: Result { try self.newFolder() }) }
         DispatchQueue.main.async { self.start = Date(); self.points = 0; self.map = nil; self.hint = nil }
     }
 
@@ -49,7 +49,7 @@ final class Walk: ObservableObject {
         queue.async {
             let scene = self.scene
             self.scene = Scene()
-            let result = Result { try scene.save(self.newFolder) }
+            let result = Result { try scene.save() }
             DispatchQueue.main.async {
                 self.start = nil; self.map = nil; self.hint = nil
                 self.finished(result)
@@ -101,7 +101,11 @@ private struct Scene {
     private var seen = Set<UInt64>()
     private var xyz: [Float] = []
     private var rgb: [UInt8] = []
+    private var from: [Int32] = []  // which kept frame each point came from, counting from 1
     private var path: [(seconds: Double, at: SIMD3<Float>)] = []
+    private var frames: [[String: Any]] = []
+    private let folder: Result<URL, Error>
+    private var trouble: Error?
     private var world: Int?
     private let began = Date()
     private var keptAt: SIMD3<Float>?
@@ -112,7 +116,16 @@ private struct Scene {
     private var low = SIMD3<Float>(repeating: .infinity), high = SIMD3<Float>(repeating: -.infinity)
     private var drawn = Date.distantPast
 
-    init(run: Int = 0) { self.run = run }
+    init(run: Int = 0, folder: Result<URL, Error> = .failure(Walk.Empty())) {
+        self.run = run
+        // The folder is made at the start so each kept frame can go straight to disk instead of piling up in memory.
+        self.folder = folder.flatMap { url in
+            Result { try FileManager.default.createDirectory(at: url.appendingPathComponent("frames"), withIntermediateDirectories: true); return url }
+        }
+    }
+
+    /// Saved files use the survey convention, z up; the iPad counts y as up. Turns one into the other.
+    private static let zUp = simd_float4x4(SIMD4(1, 0, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, 0, 1))
 
     mutating func add(_ shot: DepthShot) -> News {
         let header = shot.frame.header
@@ -143,6 +156,7 @@ private struct Scene {
             keptAt = here
             keptFacing = facing
             path.append((Date().timeIntervalSince(began), here))
+            keep(shot, lens)
             low = simd_min(low, here); high = simd_max(high, here)
             place(shot, lens, colors)
             news.points = xyz.count / 3
@@ -152,6 +166,22 @@ private struct Scene {
             news.map = picture(size: 320)
         }
         return news
+    }
+
+    /// Writes a kept frame's photo and depth map, and notes where the camera was, so the scan can be rebuilt later.
+    private mutating func keep(_ shot: DepthShot, _ lens: simd_float4x4) {
+        guard case .success(let folder) = folder else { return }
+        let n = path.count, k = shot.frame.header, name = String(format: "frames/%04d", n)
+        do {
+            try shot.frame.jpeg.write(to: folder.appendingPathComponent(name + ".jpg"))
+            try shot.writeDepth(to: folder.appendingPathComponent(name + ".png"))
+        } catch { trouble = trouble ?? error }
+        let m = Self.zUp * lens
+        frames.append([
+            "n": n, "seconds": (path[n - 1].seconds * 100).rounded() / 100, "photo": name + ".jpg", "depth": name + ".png",
+            "width": shot.width, "height": shot.height, "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy,
+            "camera_to_room": (0..<4).map { row in (0..<4).map { m[$0][row] } },
+        ])
     }
 
     private mutating func place(_ shot: DepthShot, _ lens: simd_float4x4, _ colors: [UInt8]) {
@@ -171,6 +201,7 @@ private struct Scene {
                   seen.insert(UInt64(x) << 42 | UInt64(y) << 21 | UInt64(z)).inserted else { continue }
             xyz.append(p.x); xyz.append(p.y); xyz.append(p.z)
             rgb.append(colors[i * 4]); rgb.append(colors[i * 4 + 1]); rgb.append(colors[i * 4 + 2])
+            from.append(Int32(path.count))
             low = simd_min(low, SIMD3(p.x, p.y, p.z)); high = simd_max(high, SIMD3(p.x, p.y, p.z))
         } }
     }
@@ -220,40 +251,60 @@ private struct Scene {
         }
     }
 
-    /// Writes points.ply, path.csv and map.png into a new folder; answers with the map.
-    func save(_ newFolder: () throws -> URL) throws -> URL {
-        guard !xyz.isEmpty else { throw Walk.Empty() }
-        let folder = try newFolder()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        let count = xyz.count / 3
-        let head = """
-        ply
-        format binary_little_endian 1.0
-        comment meters, y up, origin where the iPad was when DepthPad started
-        element vertex \(count)
-        property float x
-        property float y
-        property float z
-        property uchar red
-        property uchar green
-        property uchar blue
-        end_header
+    /// Finishes the folder: points.ply, path.csv, frames.json and map.png beside the frames. Answers with the map.
+    /// Everything saved is in meters with z up; x and y are level, and the origin is where the iPad was when DepthPad started.
+    func save() throws -> URL {
+        let folder = try folder.get()
+        do {
+            guard !xyz.isEmpty else { throw Walk.Empty() }
+            if let trouble { throw trouble }
+            let count = xyz.count / 3
+            let head = """
+            ply
+            format binary_little_endian 1.0
+            comment meters, z up, origin where the iPad was when DepthPad started
+            comment frame is the kept frame a point came from; see frames.json
+            element vertex \(count)
+            property float x
+            property float y
+            property float z
+            property uchar red
+            property uchar green
+            property uchar blue
+            property int frame
+            end_header
 
-        """
-        var ply = Data(head.utf8)
-        ply.reserveCapacity(ply.count + count * 15)
-        for n in 0..<count {
-            for value in xyz[n * 3..<n * 3 + 3] { withUnsafeBytes(of: value.bitPattern.littleEndian) { ply.append(contentsOf: $0) } }
-            ply.append(contentsOf: rgb[n * 3..<n * 3 + 3])
+            """
+            var ply = Data(head.utf8)
+            ply.reserveCapacity(ply.count + count * 19)
+            for n in 0..<count {
+                for value in [xyz[n * 3], -xyz[n * 3 + 2], xyz[n * 3 + 1]] {
+                    withUnsafeBytes(of: value.bitPattern.littleEndian) { ply.append(contentsOf: $0) }
+                }
+                ply.append(contentsOf: rgb[n * 3..<n * 3 + 3])
+                withUnsafeBytes(of: from[n].littleEndian) { ply.append(contentsOf: $0) }
+            }
+            try ply.write(to: folder.appendingPathComponent("points.ply"))
+            let walk = "seconds,x,y,z\n" + path.map { String(format: "%.2f,%.3f,%.3f,%.3f\n", $0.seconds, $0.at.x, -$0.at.z, $0.at.y) }.joined()
+            try Data(walk.utf8).write(to: folder.appendingPathComponent("path.csv"))
+            let about: [String: Any] = [
+                "room": "meters; z up, x and y level; origin where the iPad was when DepthPad started",
+                "camera": "x right, y up, z toward the viewer, so it looks along -z; camera_to_room is a 4 x 4, row by row",
+                "lens": "fx, fy, cx, cy are in depth-map pixels; the photo shows the same view at a larger size",
+                "depth": "16-bit PNG, millimeters along the camera's view axis, 0 = no reading",
+                "frames": frames,
+            ]
+            try JSONSerialization.data(withJSONObject: about, options: [.prettyPrinted, .sortedKeys])
+                .write(to: folder.appendingPathComponent("frames.json"))
+            let map = folder.appendingPathComponent("map.png")
+            guard let image = picture(), let file = CGImageDestinationCreateWithURL(map as CFURL, "public.png" as CFString, 1, nil)
+            else { throw CocoaError(.fileWriteUnknown) }
+            CGImageDestinationAddImage(file, image, nil)
+            guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
+            return map
+        } catch let empty as Walk.Empty {
+            try? FileManager.default.removeItem(at: folder)  // nothing in it worth keeping
+            throw empty
         }
-        try ply.write(to: folder.appendingPathComponent("points.ply"))
-        let walk = "seconds,x,y,z\n" + path.map { String(format: "%.2f,%.3f,%.3f,%.3f\n", $0.seconds, $0.at.x, $0.at.y, $0.at.z) }.joined()
-        try Data(walk.utf8).write(to: folder.appendingPathComponent("path.csv"))
-        let map = folder.appendingPathComponent("map.png")
-        guard let image = picture(), let file = CGImageDestinationCreateWithURL(map as CFURL, "public.png" as CFString, 1, nil)
-        else { throw CocoaError(.fileWriteUnknown) }
-        CGImageDestinationAddImage(file, image, nil)
-        guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
-        return map
     }
 }

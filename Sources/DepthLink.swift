@@ -73,11 +73,12 @@ struct DepthShot {
     /// Writes photo.jpg, depth.png (16-bit, millimeters, 0 = no reading) and points.ply into `folder`.
     func save(to folder: URL) throws {
         try frame.jpeg.write(to: folder.appendingPathComponent("photo.jpg"))
-        try depthPNG(folder.appendingPathComponent("depth.png"))
+        try writeDepth(to: folder.appendingPathComponent("depth.png"))
         try ply().write(to: folder.appendingPathComponent("points.ply"))
     }
 
-    private func depthPNG(_ url: URL) throws {
+    /// 16-bit PNG, millimeters, 0 = no reading.
+    func writeDepth(to url: URL) throws {
         let mm = meters.map { UInt16(min($0 * 1000, 65535)).littleEndian }
         let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue).union(.byteOrder16Little)
         guard let provider = CGDataProvider(data: mm.withUnsafeBytes { Data($0) } as CFData),

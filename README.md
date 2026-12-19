@@ -57,10 +57,21 @@ MacCam shows the scan from above as it grows. If the iPad loses its place, both 
 hold still, facing something with detail, until the message goes.
 
 The iPad tracks its own position (ARKit) and sends it with each frame; MacCam uses that to put every
-depth point in one shared space, keeping one point per centimeter cube. Each scan is a folder:
-`points.ply` (meters, y up, origin where the iPad was when DepthPad opened), `path.csv` (where the iPad went)
-and `map.png` (the view from above). Readings beyond 4.5 m are left out, and a scan holds up to 4 million points.
-Positions drift a little over a long walk, and nothing corrects that afterwards.
+depth point in one shared space, keeping one point per centimeter cube. Each scan is a folder,
+everything in meters with z up and the origin where the iPad was when DepthPad opened:
+
+- `points.ply`: the merged cloud, with color and the number of the frame each point came from
+- `frames/`: the photo and depth map (16-bit PNG, millimeters) of every frame that was used
+- `frames.json`: where the camera was and how its lens was set for each of those frames
+- `path.csv`: where the iPad went
+- `map.png`: the view from above
+
+The frames are there so a scan can be rebuilt later, or handed to photogrammetry as pictures with known positions.
+They take about 2.5 MB for each second of walking. Readings beyond 4.5 m are left out, and a scan holds up to
+4 million points. Positions drift a little over a long walk, and nothing corrects that afterwards.
+
+Against a Trimble X9 scan of the same office, a 50 second walk agreed within 16 mm at the walls and read the
+room 16 to 26 mm narrower over about 3.5 m.
 
 The link is encrypted with a key made from the pairing code.
 
