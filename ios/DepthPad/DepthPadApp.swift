@@ -21,8 +21,12 @@ final class Model: ObservableObject {
     let sender = Sender()
     let source: DepthSource
     @Published var cameraDenied = false
+    @Published var lost = false
 
-    init() { source = DepthSource(sender: sender) }
+    init() {
+        source = DepthSource(sender: sender)
+        source.onLost = { [weak self] lost in if self?.lost != lost { self?.lost = lost } }
+    }
 
     func start() {
         guard DepthSource.supported else { return }
@@ -65,7 +69,20 @@ struct ContentView: View {
         } else if model.cameraDenied {
             Text("Allow the camera for DepthPad in Settings, then come back.")
         } else if sender.connected {
-            Label("Sending to your Mac", systemImage: "dot.radiowaves.left.and.right").font(.title3)
+            VStack(spacing: 12) {
+                if sender.walking {
+                    if model.lost {
+                        Text("Lost its place. Hold still, facing something with detail.").foregroundStyle(.orange)
+                    } else {
+                        Text("Walk slowly. Sweep across the walls and floor.")
+                    }
+                } else {
+                    Label("Sending to your Mac", systemImage: "dot.radiowaves.left.and.right")
+                }
+                Button(sender.walking ? "Finish walk-around" : "Start walk-around", action: sender.askWalk)
+                    .buttonStyle(.borderedProminent).tint(sender.walking ? .red : .accentColor).controlSize(.large)
+            }
+            .font(.title3)
         } else {
             VStack(spacing: 10) {
                 Text("Enter this code in MacCam")

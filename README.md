@@ -49,6 +49,19 @@ Space saves, D switches picture and depth, click to measure a distance.
 Each capture is a folder: `photo.jpg`, `depth.png` (16-bit millimeters, 0 = no reading)
 and `points.ply` (meters; x right, y up, z toward the camera).
 
+### Walk-around scans
+
+To scan more than one view, tap Start walk-around on the iPad (or press W in MacCam), walk slowly,
+and sweep the iPad across the walls and floor. Tap Finish walk-around when done.
+MacCam shows the scan from above as it grows. If the iPad loses its place, both screens say so:
+hold still, facing something with detail, until the message goes.
+
+The iPad tracks its own position (ARKit) and sends it with each frame; MacCam uses that to put every
+depth point in one shared space, keeping one point per centimeter cube. Each scan is a folder:
+`points.ply` (meters, y up, origin where the iPad was when DepthPad opened), `path.csv` (where the iPad went)
+and `map.png` (the view from above). Readings beyond 4.5 m are left out, and a scan holds up to 4 million points.
+Positions drift a little over a long walk, and nothing corrects that afterwards.
+
 The link is encrypted with a key made from the pairing code.
 
 ## What has been tested
@@ -59,9 +72,11 @@ The link is encrypted with a key made from the pairing code.
 | Mac camera: video with sound | Works |
 | iPad over Wi-Fi: picture, zoom, photo | Works on an iPad Pro |
 | DepthPad to MacCam | Works in the iOS simulator with a made-up scene |
+| Walk-around scan | Works in the iOS simulator: every point within 2 mm of the made-up room's walls. Not yet tried on a real iPad |
 | DepthPad on a real iPad | Works on an iPad Pro over Wi-Fi: live depth, click to measure, saved capture. Accuracy not yet checked against a tape |
 
-DepthPad in the simulator sends a box at 1 m and a wall at 3 m, so you can try the depth view without an iPad.
+DepthPad in the simulator sends a made-up camera circling an empty room 4 m wide, 2.5 m high and 5 m long,
+so you can try the depth view and walk-around scans without an iPad.
 Set its code with `SIMCTL_CHILD_DEPTHPAD_CODE`.
 
 ## License

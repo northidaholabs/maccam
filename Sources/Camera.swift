@@ -242,7 +242,7 @@ final class Camera: NSObject, ObservableObject {
 
     private func say(_ text: String) { DispatchQueue.main.async { self.message = text } }
 
-    private static func newFile(_ kind: String, _ ext: String?) throws -> URL {
+    static func newFile(_ kind: String, _ ext: String?) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")

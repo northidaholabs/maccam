@@ -90,7 +90,8 @@ struct DepthShot {
         guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    private func ply() throws -> Data {
+    /// The picture shrunk to the depth map's size: four bytes per point, red, green, blue and one unused.
+    func colors() -> [UInt8]? {
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = rgba.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
@@ -99,7 +100,11 @@ struct DepthShot {
             context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
-        guard drawn else { throw CocoaError(.fileWriteUnknown) }
+        return drawn ? rgba : nil
+    }
+
+    private func ply() throws -> Data {
+        guard let rgba = colors() else { throw CocoaError(.fileWriteUnknown) }
         var body = Data(), count = 0
         for v in 0..<height { for u in 0..<width {
             guard let p = point(u, v) else { continue }
@@ -135,6 +140,8 @@ final class DepthLink: ObservableObject {
     @Published private(set) var pads: [NWBrowser.Result] = []
     @Published private(set) var searchProblem: String?
     @Published private(set) var shot: DepthShot?
+    /// Scans made by carrying the iPad around.
+    let walk = Walk()
 
     private let queue = DispatchQueue(label: "maccam.depth")
     private var browser: NWBrowser?
@@ -183,6 +190,7 @@ final class DepthLink: ObservableObject {
     private func open(_ endpoint: NWEndpoint, _ parameters: NWParameters) {
         let connection = NWConnection(to: endpoint, using: parameters)
         self.connection = connection
+        walk.forget()
         var reading = false  // `queue` only; a connection can become ready more than once
         connection.stateUpdateHandler = { [weak self, weak connection] change in
             guard let self, let connection else { return }
@@ -206,6 +214,7 @@ final class DepthLink: ObservableObject {
         connection = nil
         shot = nil
         state = .off
+        walk.finish()
     }
 
     private func fail(_ connection: NWConnection, _ reason: String) {
@@ -215,6 +224,7 @@ final class DepthLink: ObservableObject {
             self.connection = nil
             self.shot = nil
             self.state = .failed(reason)
+            self.walk.finish()  // keep what was scanned before the link dropped
         }
     }
 
@@ -224,7 +234,8 @@ final class DepthLink: ObservableObject {
             let lengths = try Wire.lengths(prefix)
             self.read(connection, lengths.reduce(0, +)) { [weak self] body in
                 let shot = try DepthShot(Wire.decode(body, lengths: lengths))
-                connection.send(content: Wire.ack, completion: .contentProcessed { _ in })
+                self?.walk.offer(shot)
+                connection.send(content: self?.walk.ack ?? Data([Wire.idle]), completion: .contentProcessed { _ in })
                 DispatchQueue.main.async {
                     guard let self, self.connection === connection else { return }
                     self.shot = shot

@@ -12,6 +12,15 @@ struct DepthFrame {
         /// Lens geometry in depth-map pixels.
         var fx: Float, fy: Float, cx: Float, cy: Float
         var simulated: Bool
+        /// Where the iPad's camera is in the room: 16 numbers, a 4×4 camera-to-room matrix, column by column.
+        /// Camera axes are x right, y up, z toward the viewer; the room's y is up and its units are meters.
+        var pose: [Float]? = nil
+        /// How sure the iPad is of that: 0 not at all, 1 unsure, 2 good.
+        var tracking: Int? = nil
+        /// Changes whenever the iPad starts tracking afresh, because positions before and after don't line up.
+        var world: Int? = nil
+        /// Goes up by one each time the walk-around button on the iPad is pressed.
+        var ask: Int? = nil
     }
 
     var header: Header
@@ -26,7 +35,8 @@ struct DepthFrame {
 enum Wire {
     static let service = "_maccam._tcp"
     static let prefixLength = 12
-    static let ack = Data([1])
+    /// After each frame the Mac answers with one byte, which also says whether a walk-around scan is on.
+    static let idle: UInt8 = 1, walking: UInt8 = 2
     private static let limits = [4_096, 16_000_000, 8_000_000]
 
     struct Bad: LocalizedError { var errorDescription: String? { "The iPad sent something MacCam couldn't read." } }
@@ -55,7 +65,9 @@ enum Wire {
         let jpeg = body.subdata(in: lengths[0]..<lengths[0] + lengths[1])
         guard (1...2048).contains(header.depthWidth), (1...2048).contains(header.depthHeight),
               [header.fx, header.fy, header.cx, header.cy].allSatisfy({ $0.isFinite && abs($0) < 1e6 }),
-              header.fx > 0.01, header.fy > 0.01 else { throw Bad() }
+              header.fx > 0.01, header.fy > 0.01,
+              header.pose.map({ $0.count == 16 && $0.allSatisfy { $0.isFinite && abs($0) < 1e5 } }) ?? true
+        else { throw Bad() }
         let count = header.depthWidth * header.depthHeight
         // Unpack into a buffer of exactly the size the header promises (plus one byte to catch excess),
         // so a small hostile message can't expand into a huge one.

@@ -32,10 +32,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let link = DepthLink()
     let web = WebCam()
 
+    override init() {
+        super.init()
+        link.walk.newFolder = { try Camera.newFile("Walk", nil) }
+        link.walk.finished = { [camera] result in
+            switch result {
+            case .success(let map): camera.lastFile = map; camera.message = nil
+            case .failure(let error): camera.message = error.localizedDescription
+            }
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
 
     /// Finish writing a recording before quitting so the file isn't lost.
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        if link.walk.isRunning {
+            link.walk.finish { app.reply(toApplicationShouldTerminate: true) }
+            return .terminateLater
+        }
         guard camera.isRecording else { return .terminateNow }
         camera.onRecordingFinished = { app.reply(toApplicationShouldTerminate: true) }
         camera.toggleRecording()
@@ -70,6 +85,7 @@ struct ContentView: View {
             Color.white.opacity(flash ? 0.8 : 0).allowsHitTesting(false)
             VStack {
                 if let start = camera.recordingStart { RecordingClock(start: start) }
+                if usingPad { WalkStatus(walk: link.walk) }
                 Spacer()
                 if let message = camera.message {
                     Text(message).padding(.horizontal, 12).padding(.vertical, 6)
@@ -164,6 +180,7 @@ struct ContentView: View {
                 }
                 .keyboardShortcut("d", modifiers: [])
                 .help(showDepth ? "Show picture (D)" : "Show depth (D)").accessibilityLabel(showDepth ? "Show picture" : "Show depth")
+                WalkButton(walk: link.walk).disabled(link.state != .live)
             } else if usingMac { Button(action: camera.toggleRecording) {
                 RoundedRectangle(cornerRadius: camera.isRecording ? 5 : 18).fill(.red)
                     .frame(width: camera.isRecording ? 24 : 36, height: camera.isRecording ? 24 : 36)

@@ -7,6 +7,8 @@ final class Sender: ObservableObject {
     @Published private(set) var code: String
     @Published private(set) var connected = false
     @Published private(set) var problem: String?
+    /// Whether the Mac is building a walk-around scan, as it last said.
+    @Published private(set) var walking = false
 
     private let queue = DispatchQueue(label: "depthpad.sender")
     private var listener: NWListener?
@@ -14,6 +16,7 @@ final class Sender: ObservableObject {
     private var pending: [ObjectIdentifier: NWConnection] = [:]
     private var unacknowledged = 0
     private var lastSent = Date.distantPast
+    private var ask = 0
 
     init() {
         var saved = UserDefaults.standard.string(forKey: "code") ?? ""
@@ -68,18 +71,23 @@ final class Sender: ObservableObject {
 
     /// Calls `make` only when a Mac is ready for another frame, so slow links skip frames instead of lagging.
     func offer(_ make: () throws -> DepthFrame) {
-        let wanted = queue.sync { () -> Bool in
-            guard active != nil, unacknowledged < 2, Date().timeIntervalSince(lastSent) > 1 / 16 else { return false }
+        let ask = queue.sync { () -> Int? in
+            guard active != nil, unacknowledged < 2, Date().timeIntervalSince(lastSent) > 1 / 16 else { return nil }
             lastSent = Date()
-            return true
+            return self.ask
         }
-        guard wanted, let data = try? Wire.encode(make()) else { return }
+        guard let ask, var frame = try? make() else { return }
+        frame.header.ask = ask
+        guard let data = try? Wire.encode(frame) else { return }
         queue.async {
             guard let active = self.active else { return }
             self.unacknowledged += 1
             active.send(content: data, completion: .contentProcessed { _ in })
         }
     }
+
+    /// Asks the Mac to start a walk-around scan, or to finish the one that is on.
+    func askWalk() { queue.async { self.ask += 1 } }
 
     private func accept(_ connection: NWConnection) {
         guard pending.count < 4 else { return connection.cancel() }
@@ -110,11 +118,14 @@ final class Sender: ObservableObject {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64) { [weak self] data, _, done, error in
             guard let self, self.active === connection else { return }
             self.unacknowledged = max(0, self.unacknowledged - (data?.count ?? 0))
+            if let last = data?.last { DispatchQueue.main.async { self.walking = last == Wire.walking } }
             if done || error != nil { connection.cancel(); self.drop() } else { self.readAcks(connection) }
         }
     }
 
     private func drop() { active = nil; unacknowledged = 0; show(connected: false) }
-    private func show(connected: Bool) { DispatchQueue.main.async { self.connected = connected } }
+    private func show(connected: Bool) {
+        DispatchQueue.main.async { self.connected = connected; if !connected { self.walking = false } }
+    }
     private func show(_ problem: String?) { DispatchQueue.main.async { self.problem = problem } }
 }
