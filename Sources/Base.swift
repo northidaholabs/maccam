@@ -33,7 +33,7 @@ final class Base {
         let fine = Fit.thin(points, 0.02)
         var grid = ShadowGrid(points: fine)
         let walls = Walls(points: points, thin: fine, reach: grid.reach)
-        grid.setAside(walls.covers)
+        grid.setAside { walls.covers($0) ? ShadowGrid.wall : walls.beyond($0) ? ShadowGrid.outside : nil }
         self.grid = grid
         self.walls = walls
         let heights = thin.filter { simd_length($0) < grid.reach }.map(\.z).sorted()
@@ -290,6 +290,7 @@ struct Filling {
             "report": ["base": base.name, "shadow_cubes": grid.total, "filled": grid.filled,
                        "share_filled": (Double(grid.share) * 1000).rounded() / 1000, "cube_m": 0.05,
                        "set_aside_as_probably_wall": grid.walls, "of_those_seen_anyway": grid.wallsSeen,
+                       "set_aside_as_outside_a_window": grid.outside,
                        "walls_found": base.walls.walls.count],
         ]
     }

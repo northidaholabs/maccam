@@ -264,14 +264,41 @@ do {
     let left = grid.shadow.indices.filter { grid.shadow[$0] == ShadowGrid.open }
     expect(left.count == grid.total && !left.contains { inside(grid.center($0)) < -0.1 }, "none left to fill is behind a wall")
 
-    // A doorway in one wall, with a hallway wall 1.5 m beyond it: the opening is cut out, the wall beside it kept.
-    let door = roomScan.map { p -> SIMD3<Float> in
-        guard abs(p.x - SimRoom.high.x) < 0.001, p.y > -0.6, p.y < 0.3, p.z < 0.9 else { return p }
-        return station + (p - station) * ((SimRoom.high.x + 1.5 - station.x) / (p.x - station.x))
-    }.map { Fit.move(toStation, $0) }
-    let opened = Walls(points: door, thin: Fit.thin(door, 0.02), reach: 12)
-    expect(!opened.covers(Fit.move(toStation, SIMD3(2, -0.15, 0))) && !opened.covers(Fit.move(toStation, SIMD3(2.2, -0.15, 0))), "a doorway is not wall, nor is the space beyond it")
-    expect(opened.covers(Fit.move(toStation, SIMD3(2, -1.6, 0))) && opened.covers(Fit.move(toStation, SIMD3(2, 1.2, 0))), "the wall either side of the doorway still is")
+    // An opening in one wall onto a hallway 1.5 m deep with the room's own floor and ceiling, or onto a yard
+    // with a building 4 m off and nothing overhead.
+    func opened(_ y: ClosedRange<Float>, _ z: ClosedRange<Float>, yard: Bool = false) -> [SIMD3<Float>] {
+        roomScan.compactMap { p -> SIMD3<Float>? in
+            guard abs(p.x - SimRoom.high.x) < 0.001, y.contains(p.y), z.contains(p.z) else { return p }
+            let ray = p - station
+            var steps = (SimRoom.high.x + (yard ? 4 : 1.5) - station.x) / ray.x
+            if ray.z > 0 { let up = (SimRoom.high.z - station.z) / ray.z; if up < steps { if yard { return nil }; steps = up } }
+            if ray.z < 0 { steps = min(steps, ((yard ? SimRoom.low.z - 0.6 : SimRoom.low.z) - station.z) / ray.z) }
+            return station + ray * steps
+        }.map { Fit.move(toStation, $0) }
+    }
+    func beyondWall(_ grid: ShadowGrid, _ state: UInt8) -> Int {
+        grid.shadow.indices.filter { grid.shadow[$0] == state && Fit.move(back, grid.center($0)).x > SimRoom.high.x + 0.3 }.count
+    }
+    let low = SimRoom.low.z, door = opened(-0.6...0.3, low...0.9)
+    let cut = Walls(points: door, thin: Fit.thin(door, 0.02), reach: 12)
+    expect(!cut.covers(Fit.move(toStation, SIMD3(2, -0.15, 0))) && !cut.covers(Fit.move(toStation, SIMD3(2.2, -0.15, 0))), "a doorway is not wall, nor is the space beyond it")
+    expect(cut.covers(Fit.move(toStation, SIMD3(2, -1.6, 0))) && cut.covers(Fit.move(toStation, SIMD3(2, 1.2, 0))), "the wall either side of the doorway still is")
+
+    // Through a doorway, a blocked doorway or a hatch there is a room to walk into: its shadows stay.
+    for (name, points) in [("a doorway", door), ("a doorway with a box 70 cm high in it", opened(-0.6...0.3, low + 0.7...0.9)),
+                           ("a hatch", opened(-0.6...0.6, low + 0.9...0.8)), ("a counter open to the ceiling", opened(-0.6...0.6, low + 0.9...SimRoom.high.z))] {
+        let grid = Base(name: name, points: points).grid
+        expect(beyondWall(grid, ShadowGrid.open) > 200 && beyondWall(grid, ShadowGrid.outside) == 0, "shadows through \(name) are still there to fill (\(beyondWall(grid, ShadowGrid.open)))")
+    }
+    // Through a window there is only outdoors.
+    let window = opened(-0.6...0.6, low + 1...0.9, yard: true)
+    let plain = ShadowGrid(points: Fit.thin(window, 0.02)), glazed = Base(name: "window", points: window).grid
+    let outdoors = beyondWall(plain, ShadowGrid.open)
+    expect(outdoors > 100 && beyondWall(glazed, ShadowGrid.outside) > outdoors * 9 / 10 && beyondWall(glazed, ShadowGrid.open) < outdoors / 20,
+           "shadows outside a window are set aside (\(beyondWall(glazed, ShadowGrid.outside)) of \(outdoors) out there, \(beyondWall(glazed, ShadowGrid.open)) left red)")
+    let indoors = glazed.shadow.indices.filter { glazed.shadow[$0] == ShadowGrid.outside && inside(glazed.center($0)) > 0 }.count
+    expect(indoors == 0, "none of those is inside the room")
+    expect(tripod.grid.outside == 0, "a room with no window sets nothing aside as outside")
 
     // A screen 2 m high standing in the room is not a wall, though the floor and ceiling cross its line: the
     // space behind it can be walked round to and filled.

@@ -15,6 +15,8 @@ struct ShadowGrid {
     /// A shadow that is probably wall (see `Walls`), and one of those the handheld scanner has since seen.
     /// Neither counts toward `total` or `filled`: nobody is sent to look at them.
     static let wall: UInt8 = 3, wallSeen: UInt8 = 4
+    /// A shadow outside the room, seen out to through a window. Not counted, not drawn, and never filled.
+    static let outside: UInt8 = 5
     /// The grid is kept to about this many cubes, by gridding less far from the scanner if it must.
     static let most = 24_000_000
 
@@ -30,6 +32,7 @@ struct ShadowGrid {
     private(set) var filled = 0
     private(set) var walls = 0
     private(set) var wallsSeen = 0
+    private(set) var outside = 0
 
     /// `points` are in the scan's own frame (meters), seen from `station`. Only what lies within `reach`
     /// of the station is gridded, so an outdoor scan doesn't ask for a grid the size of a field.
@@ -156,10 +159,12 @@ struct ShadowGrid {
         if shadow[i] == Self.wall { shadow[i] = Self.wallSeen; wallsSeen += 1 }
     }
 
-    /// Sets aside the open shadows that `probably` says are wall. For before any filling.
-    mutating func setAside(_ probably: (SIMD3<Float>) -> Bool) {
-        for i in shadow.indices where shadow[i] == Self.open && probably(center(i)) {
-            shadow[i] = Self.wall; total -= 1; walls += 1
+    /// Sets aside the open shadows that `what` gives a reason for (`wall` or `outside`). For before any filling.
+    mutating func setAside(_ what: (SIMD3<Float>) -> UInt8?) {
+        for i in shadow.indices where shadow[i] == Self.open {
+            guard let why = what(center(i)), why == Self.wall || why == Self.outside else { continue }
+            shadow[i] = why; total -= 1
+            if why == Self.wall { walls += 1 } else { outside += 1 }
         }
     }
 

@@ -105,6 +105,11 @@ one office this set aside 939 of 11,212 shadow cubes; of those a second tripod s
 turned out to be open space. It is a guess from the shape of the room, kept apart from what was measured,
 and a scan with no ceiling claims no walls.
 
+Shadows outdoors, seen out to through a window, are set aside too: nobody walking the room can fill them. They
+are not drawn or counted. A doorway, a hatch or a counter is told from a window by what lies beyond: a floor
+or a ceiling on the far side means another room, and its shadows stay. In the same office this set aside a
+further 1,597 cubes, and a walk that read 72% filled reads 87% with them out.
+
 How far to trust it: in one office, a second tripod scan from another spot was used to judge the cubes a walk
 had filled. It agreed with 81% of those it could see and disagreed with 4%. Nearly all the disagreements were
 cubes the iPad called solid that the scanner saw through, a good share of them the tripod itself, which had

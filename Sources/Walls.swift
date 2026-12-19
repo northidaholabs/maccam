@@ -17,6 +17,8 @@ struct Walls {
         let along: SIMD2<Float>, start: Float
         /// Which 5 cm columns of it are wall.
         let column: [Bool]
+        /// Columns the scanner saw through into another room: it saw a ceiling or floor on the far side.
+        let indoors: [Bool]
         var length: Float { Float(column.filter { $0 }.count) * Walls.cell }
     }
 
@@ -33,6 +35,24 @@ struct Walls {
             guard off > -0.075, off < 0.2 else { continue }
             let i = Int(((simd_dot(wall.along, flat) - wall.start) / Walls.cell).rounded(.down))
             if i >= 0, i < wall.column.count, wall.column[i] { return true }
+        }
+        return false
+    }
+
+    /// True for a place the scanner could only have seen out to through a window: its line of sight from the
+    /// scanner crosses a wall well inside one of its stretches (30 cm or more of wall either side). Nobody
+    /// walking the room can fill a shadow out there. A place seen round the end of a wall, or through a
+    /// doorway, crosses at the end of a stretch or not at all, and is left alone. So is one seen through a
+    /// hatch into another room: what tells a room from outdoors is a ceiling or floor seen on the far side.
+    func beyond(_ p: SIMD3<Float>) -> Bool {
+        let flat = SIMD2(p.x, p.y)
+        for wall in walls {
+            let out = simd_dot(wall.normal, flat)
+            guard out - wall.offset >= 0.2 else { continue }
+            let crossing = flat * (wall.offset / out)
+            let i = Int(((simd_dot(wall.along, crossing) - wall.start) / Walls.cell).rounded(.down))
+            guard i - 6 >= 0, i + 6 < wall.column.count else { continue }
+            if (i - 6...i + 6).allSatisfy({ wall.column[$0] && !wall.indoors[$0] }) { return true }
         }
         return false
     }
@@ -140,18 +160,30 @@ struct Walls {
             }
             // A column of wall was seen within 25 cm of the ceiling and over half a metre of height or more.
             // A column the scanner mostly saw through, to something beyond, is an opening.
-            var wall = [Bool](repeating: false, count: columns), opening = wall
+            var wall = [Bool](repeating: false, count: columns), opening = wall, indoors = wall
             for i in 0..<columns {
-                var top = -1, bottom = rows, through = 0
+                var top = -1, bottom = rows, through = 0, sill = rows
+                var above: [Float] = [], below: [Float] = []  // how far beyond the wall it saw something at ceiling height, and at floor height
                 for row in 0..<rows {
                     if seen[i * rows + row] { top = row; bottom = min(bottom, row); continue }
                     let flat = normal * offset + along * (start + (Float(i) + 0.5) * Walls.cell)
                     let at = SIMD3(flat.x, flat.y, floor + (Float(row) + 0.5) * Walls.cell), far = simd_length(at)
                     let way = Walls.direction(at, far), back = near[way]
-                    if back.isFinite, back > far + 0.15 { through += 1 }
+                    if back.isFinite, back > far + 0.15 {
+                        through += 1; sill = min(sill, row)
+                        let height = at.z * (back / far)
+                        if back - far < 6, abs(height - ceiling) < 0.3 { above.append(back - far) }
+                        if back - far < 6, abs(height - floor) < 0.15 { below.append(back - far) }
+                    }
                     // Nothing back at all (the blind spot under the scanner, glass, too close to range) says nothing either way.
                 }
-                opening[i] = Float(through) > 0.4 * Float(rows)
+                // A ceiling or a floor on the far side runs away from the wall, so it is seen at a spread of
+                // distances; the face of a building across the yard is all at one.
+                func level(_ far: [Float]) -> Bool { far.count >= 3 && far.max()! - far.min()! >= 0.3 }
+                indoors[i] = level(above) || level(below)
+                // Seen through only from 60 cm up, with no room beyond: a window, which is wall with glass in it.
+                // A doorway is seen through from the floor, and a hatch or a counter has a room on the far side.
+                opening[i] = Float(through) > 0.4 * Float(rows) && (Float(sill) * Walls.cell < 0.6 || indoors[i])
                 wall[i] = !opening[i] && top >= rows - 5 && Float(top - bottom) * Walls.cell >= 0.5
             }
             // Wall either side of a stretch hidden right up to the ceiling joins up across it, up to 1.5 m. Nothing joins across an opening.
@@ -171,7 +203,7 @@ struct Walls {
                 if Float(end - i) * Walls.cell < 1 { for j in i..<end { column[j] = false } }
                 i = end
             }
-            if column.contains(true) { found.append(Wall(normal: normal, offset: offset, along: along, start: start, column: column)) }
+            if column.contains(true) { found.append(Wall(normal: normal, offset: offset, along: along, start: start, column: column, indoors: indoors)) }
         }
     }
 }
