@@ -292,7 +292,7 @@ private struct Scene {
         }
         if Date().timeIntervalSince(drawn) > 0.5 {
             drawn = Date()
-            news.map = picture(size: 320)
+            news.map = picture(size: 640)  // big enough to fill the iPad's screen
         }
         return news
     }

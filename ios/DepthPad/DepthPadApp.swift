@@ -52,16 +52,43 @@ struct ContentView: View {
     @ObservedObject var model: Model
     @ObservedObject var sender: Sender
 
+    /// During a walk the Mac's map fills the screen and the camera sits in the corner. Tapping the corner swaps them.
+    @State private var mapFirst = true
+
+    private var marks: [SIMD3<Float>] { sender.walking ? sender.shadows?.places ?? [] : [] }
+
     var body: some View {
+        let map = sender.walking ? sender.map : nil
         ZStack(alignment: .bottom) {
             Color.black.ignoresSafeArea()
-            #if !targetEnvironment(simulator)
-            if DepthSource.supported {
-                CameraView(session: model.source.session, places: sender.walking ? sender.shadows?.places ?? [] : []).ignoresSafeArea()
+            if let map, mapFirst {
+                Image(uiImage: map).resizable().aspectRatio(contentMode: .fit)
+                    .padding(.horizontal, 12).padding(.bottom, 170)
+                    .accessibilityLabel("Map of the scan so far")
+            } else {
+                #if !targetEnvironment(simulator)
+                if DepthSource.supported { CameraView(session: model.source.session, places: marks).ignoresSafeArea() }
+                #endif
             }
-            #endif
             panel.padding(20).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20)).padding(30)
-            if sender.walking, let map = sender.map { MapInset(map: map) }
+            if let map {
+                Corner {
+                    if mapFirst {
+                        #if !targetEnvironment(simulator)
+                        CameraView(session: model.source.session, places: marks)
+                        #else
+                        Color.gray.opacity(0.3)
+                        #endif
+                    } else {
+                        Image(uiImage: map).resizable().aspectRatio(contentMode: .fill)
+                    }
+                }
+                .onTapGesture { mapFirst.toggle() }
+                .accessibilityLabel(mapFirst ? "Camera. Tap to see it big." : "Map. Tap to see it big.")
+                .accessibilityAddTraits(.isButton)
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            }
         }
         .preferredColorScheme(.dark)
     }
@@ -116,24 +143,16 @@ struct ContentView: View {
     }
 }
 
-/// The Mac's map of the scan, from above, in the top corner. Tap it to see it big, tap again to put it back.
-struct MapInset: View {
-    let map: UIImage
-    @State private var big = false
+/// Whichever of the map and the camera isn't filling the screen, small, in the top corner.
+struct Corner<Content: View>: View {
+    @ViewBuilder var content: Content
 
     var body: some View {
-        GeometryReader { room in
-            // Big is as big as fits above the button, on any size of screen.
-            let side = big ? max(180, min(room.size.width, room.size.height - 170, 560) - 48) : min(180, room.size.height / 3)
-            Image(uiImage: map).resizable().aspectRatio(contentMode: .fit)
-                .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.5)))
-                .onTapGesture { withAnimation { big.toggle() } }
-                .accessibilityLabel("Map of the scan so far")
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        }
+        content
+            .frame(width: 220, height: 220)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.5)))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 
